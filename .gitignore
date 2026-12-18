@@ -1,0 +1,22 @@
+# игровые бинарники и ассеты не коммитим
+*.exe
+*.gm81
+*.gmk
+*.dll
+*.jpg
+*.png
+*.gif
+*.zip
+
+# данные сервера
+server/accounts.json
+server/*.tmp
+
+__pycache__/
+*.pyc
+.venv/
+tools/oracle_instance.txt
+tools/*.log
+dist/
+server/*.log
+server/accounts*.json

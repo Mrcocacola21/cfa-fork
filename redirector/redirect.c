@@ -1,0 +1,224 @@
+/*
+ * wsock32.dll-прокси для Cardfight!! Area.
+ *
+ * Клиент включает лобби только при адресе 78.107.248.143:14800, а сам exe
+ * защищён проверкой целостности, поэтому адрес меняем не в exe, а на лету:
+ * игра и её 39dll грузят wsock32.dll сначала из папки игры. Эта DLL отдаёт
+ * все функции настоящей системной wsock32.dll, а connect() на
+ * 78.107.248.143:14800 переводит на выбранный сервер. Адрес игрок вводит прямо
+ * в окна игры «Enter IP-address» (ip, ip:порт или имя) и «Enter port»; игре
+ * DLL отдаёт официальные значения, чтобы включилось лобби. Последний сервер
+ * записывается в cfa_server.ini рядом с exe; если окно не перехватилось
+ * (оставили 78.107.248.143), connect() берёт адрес оттуда:
+ *
+ *     [server]
+ *     host=26.1.2.3           ; IP или имя
+ *     port=14800
+ *
+ * Лог: cfa_redirect.log рядом с exe.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <stdio.h>
+#include "names.h"
+
+extern FARPROC g_real[];
+static HMODULE real_dll;
+static int (WINAPI *real_connect)(SOCKET, const struct sockaddr *, int);
+static char ini_path[MAX_PATH], log_path[MAX_PATH];
+
+#define OFFICIAL_IP   "78.107.248.143"
+#define OFFICIAL_IP_W L"78.107.248.143"
+#define OFFICIAL_PORT 14800
+
+static void logmsg(const char *fmt, ...)
+{
+    FILE *f = fopen(log_path, "a");
+    if (!f) return;
+    SYSTEMTIME t; GetLocalTime(&t);
+    fprintf(f, "%02d:%02d:%02d ", t.wHour, t.wMinute, t.wSecond);
+    va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+
+static void init_paths(void)
+{
+    GetModuleFileNameA(NULL, ini_path, MAX_PATH);          /* папка exe */
+    char *slash = strrchr(ini_path, '\\');
+    if (slash) slash[1] = 0; else ini_path[0] = 0;
+    strcpy(log_path, ini_path);
+    strcat(ini_path, "cfa_server.ini");
+    strcat(log_path, "cfa_redirect.log");
+}
+
+static BOOL load_real(void)
+{
+    char path[MAX_PATH];
+    UINT n = GetSystemDirectoryA(path, MAX_PATH);  /* у 32-битного процесса это SysWOW64 */
+    if (!n || n > MAX_PATH - 20) return FALSE;
+    strcat(path, "\\wsock32.dll");
+    real_dll = LoadLibraryA(path);
+    if (!real_dll) return FALSE;
+    for (unsigned i = 0; i < sizeof kNames / sizeof *kNames; i++)
+        g_real[i] = GetProcAddress(real_dll, kNames[i]);
+    real_connect = (void *)GetProcAddress(real_dll, "connect");
+    return real_connect != NULL;
+}
+
+/* ---------- родные окна игры «Enter IP» / «Enter port» ----------
+ * Окна рисует gm82cfaext.dll и читает ответ через GetDlgItemTextW.
+ * Игрок пишет что хочет (ip, ip:порт, имя), а игре мы отдаём
+ * «официальные» 78.107.248.143 / 14800 — тогда включается лобби.
+ * Настоящий адрес запоминаем и используем в connect().
+ */
+static char typed_host[256];            /* введено в этом запуске */
+static int typed_port;
+static int have_typed;
+
+static void stash_ip(const wchar_t *w)
+{
+    char t[300], host[256];
+    WideCharToMultiByte(CP_ACP, 0, w, -1, t, sizeof t, NULL, NULL);
+    char *p = t;
+    while (*p == ' ' || *p == '\t') p++;
+    char *e = p + strlen(p);
+    while (e > p && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+    int port = 0;
+    char *colon = strrchr(p, ':');
+    if (colon) { *colon = 0; port = atoi(colon + 1); }
+    lstrcpynA(host, p, sizeof host);
+    if (!host[0]) { have_typed = 0; return; }
+    lstrcpynA(typed_host, host, sizeof typed_host);
+    if (port > 0 && port <= 65535) typed_port = port;
+    have_typed = 1;
+}
+
+/* Какое это окно: 1 = «Enter IP-address», 2 = «Enter port», 0 = другое. */
+static BOOL CALLBACK scan_static(HWND c, LPARAM lp)
+{
+    wchar_t txt[128];
+    GetWindowTextW(c, txt, 128);
+    if (wcsstr(txt, L"IP-address to connect")) { *(int *)lp = 1; return FALSE; }
+    if (wcsstr(txt, L"port to connect"))       { *(int *)lp = 2; return FALSE; }
+    return TRUE;
+}
+
+/* Перехват USER32!GetDlgItemTextW. Хотпатч: в 5 байт перед функцией пишем
+ * jmp на нас, а её первые 2 байта (mov edi,edi) — короткий прыжок туда.
+ * Оригинал вызываем с адреса функция + 2. */
+typedef UINT (WINAPI *gdit_fn)(HWND, int, LPWSTR, int);
+static gdit_fn orig_gdit;
+
+static UINT WINAPI my_gdit(HWND dlg, int id, LPWSTR buf, int max)
+{
+    UINT n = orig_gdit(dlg, id, buf, max);
+    if (!buf || max <= 0) return n;
+    int kind = 0;
+    EnumChildWindows(dlg, scan_static, (LPARAM)&kind);
+    if (kind == 1) {
+        char a[300];
+        WideCharToMultiByte(CP_ACP, 0, buf, -1, a, sizeof a, NULL, NULL);
+        typed_port = 0;
+        stash_ip(buf);
+        logmsg("IP prompt: '%s'", a);
+        if (have_typed && lstrcmpA(typed_host, OFFICIAL_IP)) {
+            lstrcpynW(buf, OFFICIAL_IP_W, max);
+            n = lstrlenW(buf);
+        }
+    } else if (kind == 2) {
+        int port = _wtoi(buf);
+        logmsg("port prompt: %d", port);
+        if (have_typed && lstrcmpA(typed_host, OFFICIAL_IP)) {
+            if (!typed_port && port > 0 && port <= 65535) typed_port = port;
+            lstrcpynW(buf, L"14800", max);
+            n = lstrlenW(buf);
+        }
+    }
+    return n;
+}
+
+static void hook_gdit(void)
+{
+    unsigned char *p = (unsigned char *)GetProcAddress(GetModuleHandleA("user32.dll"), "GetDlgItemTextW");
+    if (!p || p[0] != 0x8B || p[1] != 0xFF) { logmsg("GetDlgItemTextW not hot-patchable"); return; }
+    for (int i = 1; i <= 5; i++)
+        if (p[-i] != 0xCC && p[-i] != 0x90) { logmsg("no hot-patch room"); return; }
+    DWORD old;
+    if (!VirtualProtect(p - 5, 7, PAGE_EXECUTE_READWRITE, &old)) return;
+    orig_gdit = (gdit_fn)(p + 2);
+    p[-5] = 0xE9;
+    *(DWORD *)(p - 4) = (DWORD)((unsigned char *)my_gdit - p);
+    *(volatile WORD *)p = 0xF9EB;          /* jmp short -7 */
+    VirtualProtect(p - 5, 7, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p - 5, 7);
+    logmsg("GetDlgItemTextW hooked");
+}
+
+/* Куда подключаться: введённое в окне игры, иначе host:port из ini. */
+static int target(struct sockaddr_in *out)
+{
+    char host[256];
+    int port;
+    if (have_typed && lstrcmpA(typed_host, OFFICIAL_IP)) {
+        lstrcpynA(host, typed_host, sizeof host);
+        port = typed_port ? typed_port : OFFICIAL_PORT;
+    } else {
+        GetPrivateProfileStringA("server", "host", "", host, sizeof host, ini_path);
+        port = GetPrivateProfileIntA("server", "port", OFFICIAL_PORT, ini_path);
+    }
+    if (!host[0] || !lstrcmpA(host, OFFICIAL_IP) || port <= 0 || port > 65535) {
+        logmsg("no custom server chosen, connecting as is");
+        return 0;
+    }
+    struct addrinfo hints = {0}, *res = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    int rc = getaddrinfo(host, NULL, &hints, &res);
+    if (rc || !res) {
+        logmsg("cannot resolve %s (error %d)", host, rc);
+        MessageBoxA(NULL, "Cannot find this server address.", "CFA", MB_ICONERROR);
+        return 0;
+    }
+    *out = *(struct sockaddr_in *)res->ai_addr;
+    out->sin_port = htons((u_short)port);
+    freeaddrinfo(res);
+    char num[16];
+    wsprintfA(num, "%d", port);
+    WritePrivateProfileStringA("server", "host", host, ini_path);   /* запомнить */
+    WritePrivateProfileStringA("server", "port", num, ini_path);
+    logmsg("redirect %s:%d -> %s (%s):%d", OFFICIAL_IP, OFFICIAL_PORT, host,
+           inet_ntoa(out->sin_addr), port);
+    return 1;
+}
+
+int WINAPI my_connect(SOCKET s, const struct sockaddr *name, int namelen)
+{
+    if (name && namelen >= (int)sizeof(struct sockaddr_in) && name->sa_family == AF_INET) {
+        const struct sockaddr_in *in = (const struct sockaddr_in *)name;
+        if (in->sin_addr.s_addr == inet_addr(OFFICIAL_IP) && ntohs(in->sin_port) == OFFICIAL_PORT) {
+            struct sockaddr_in to;
+            if (target(&to))
+                return real_connect(s, (const struct sockaddr *)&to, sizeof to);
+        }
+    }
+    return real_connect(s, name, namelen);
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
+{
+    (void)r;
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(h);
+        init_paths();
+        logmsg("wsock32 proxy loaded");
+        hook_gdit();
+        if (!load_real()) {
+            MessageBoxA(NULL, "cfa wsock32 proxy: cannot load system wsock32.dll", "CFA", MB_ICONERROR);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}

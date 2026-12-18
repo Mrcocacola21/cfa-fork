@@ -1,0 +1,40 @@
+Cardfight!! Area - host your own lobby server
+=============================================
+
+WHAT YOU NEED
+  - Windows, Linux or macOS.
+  - Python 3.8+ (https://www.python.org/downloads/ - on Windows tick
+    "Add python.exe to PATH" during install). Nothing else.
+
+START
+  Windows: double-click start_server.bat.
+  Linux/macOS: python3 cfa_server.py --auto-register
+
+  The window lists addresses like
+     26.10.20.30     Radmin VPN - for friends in your Radmin network
+     192.168.1.221      local network (same Wi-Fi/router)
+  Give one of them to your friends. Keep the server window open while you play.
+  On first start Windows asks about the firewall - click "Allow".
+
+HOW FRIENDS REACH YOU (pick one)
+  1. Radmin VPN (easiest, free, no router setup):
+     you: Network -> Create network (name + password); friends: Join network.
+     The address for friends is your Radmin address (26.x.x.x); the server
+     prints it. ZeroTier, Tailscale and Hamachi work the same way.
+  2. Same flat / same Wi-Fi: the "local network" address.
+  3. Over the internet without a VPN: forward TCP port 14800 on your router to
+     your PC and give friends your public IP (whatismyip.com). Works only if
+     your ISP gives you a public ("white") IP.
+  4. A VPS (Oracle Cloud Free Tier, any host): run cfa_server.py there and
+     open port 14800 in the provider's firewall and in the OS.
+
+PLAYERS
+  Each player needs wsock32.dll from the player pack next to Vanguard.exe,
+  plus your address.
+
+OPTIONS (optional)
+  python cfa_server.py --help
+    --port 15000        another port (friends then type address:15000)
+    --motd "text"       welcome message in chat
+    without --auto-register new nicknames must use the Registration button
+  Accounts are stored in accounts.json next to the server (passwords hashed).

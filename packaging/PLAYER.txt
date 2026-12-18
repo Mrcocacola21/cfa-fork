@@ -1,0 +1,47 @@
+Cardfight!! Area - play on community servers
+============================================
+
+The official CFA server is hosted in Russia and cannot be reached from some
+countries (for example Ukraine). This pack lets you join the full lobby
+(chibis, locations, chat, fights) on any server that another player hosts.
+
+INSTALL (once)
+  Copy wsock32.dll into the game folder, next to Vanguard.exe. That's it.
+  Nothing is installed, no admin rights needed.
+
+HOW TO JOIN
+  1. Start Vanguard.exe and click Connect.
+  2. In the "Enter IP-address" box DELETE the old address and type the
+     server address you got from the host, for example:
+        26.10.20.30          (Radmin VPN)
+        192.168.1.50            (same home network / Wi-Fi)
+        1.2.3.4:15000           (if the server uses another port)
+  3. Leave the port at 14800 (or type the host's port if they told you).
+  4. Nickname, character, Log in. If the nickname is new, the server
+     registers it with that password. Remember the password for next time.
+
+  The last server is remembered: if you leave 78.107.248.143 in the box next
+  time, the game goes to the same server as last time.
+
+IF THE HOST USES RADMIN VPN
+  Install Radmin VPN (radmin-vpn.com), "Network -> Join network", enter the
+  network name and password from the host. The server address is the host's
+  Radmin address (starts with 26.).
+
+IF IT DOES NOT CONNECT
+  - "Can't connect to the server": the server is off, the address is wrong,
+    or you are not in the same Radmin network. Check the address with the host.
+  - A bare table opened without chibis: wsock32.dll is not in the game folder.
+  - Details are written to cfa_redirect.log in the game folder - send it to
+    the host.
+
+GETTING THE CLIENT
+  Use the official, unmodified Vanguard.exe from CFA Team (tested: 4.25.3,
+  v467). If cardfight.ru does not open for you (often it is just your DNS),
+  get it with the script from this pack (needs Python 3):
+      python get_client.py --install "C:\path\to\game"
+  It downloads the tested version from the official site and keeps the old
+  exe as Vanguard_backup.exe. Changing DNS to 1.1.1.1 / 8.8.8.8 works too.
+
+UNINSTALL
+  Delete wsock32.dll (and cfa_server.ini, cfa_redirect.log if present).
