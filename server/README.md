@@ -10,6 +10,9 @@ python cfa_server.py --auto-register
 On start the server prints this computer's addresses (Radmin / local network) to give to players.
 Options: `--port 14800`, `--auto-register` (register unknown nicknames on login), `--motd "text"`, `--sleeves 1163`, `--sleeve-dir <Sprite/SleevesMini2>`, `-v` (verbose log).
 Accounts are stored in `accounts.json` next to the script (passwords: PBKDF2).
+With the `DATABASE_URL` environment variable (Postgres, e.g. Neon) they are kept in
+an `accounts` table instead (`pip install "psycopg[binary]"`); an existing
+`accounts.json` is imported once into an empty table.
 
 Test: `python test_server.py` — starts a server on port 14899 and runs two bots through every scenario.
 

@@ -6,7 +6,12 @@ services:
     runtime: python
     plan: free
     region: frankfurt
-    buildCommand: echo "no build step - standard library only"
+    buildCommand: pip install "psycopg[binary]"
     startCommand: python server/cfa_server.py --no-tcp --ws-port $PORT --auto-register
     healthCheckPath: /
     autoDeploy: true
+    envVars:
+      # Postgres connection string (Neon free tier works). Without it accounts
+      # live in a JSON file that Render wipes on every restart.
+      - key: DATABASE_URL
+        sync: false

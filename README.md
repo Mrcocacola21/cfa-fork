@@ -49,8 +49,11 @@ The free service **sleeps after 15 minutes without players** and takes about a
 minute to wake up. Nothing to do about it on the player side: the DLL shows
 *"Waking up the server…"* and keeps retrying for up to 3 minutes, then the
 game logs in as usual. To wake it in advance, open the address in a browser.
-A restart wipes the disk, so accounts are not kept — the server registers
-any nickname on login (`--auto-register`).
+A restart wipes the disk, so keep accounts in a free Postgres: create a
+[Neon](https://neon.tech) project (region Frankfurt), copy its connection string
+and set it as `DATABASE_URL` in the Render service's **Environment**. The server
+creates its `accounts` table itself. Without `DATABASE_URL` accounts live in
+`accounts.json` (fine on your own PC, lost on Render restarts).
 
 ## Getting the client
 Use the **official, unmodified** `Vanguard.exe` from CFA Team — this project

@@ -160,6 +160,106 @@ class Accounts:
             self._save()
 
 
+class PgAccounts(Accounts):
+    """Те же аккаунты, но в Postgres (Neon и т.п.): DATABASE_URL.
+    Таблица небольшая: при старте читаем её в память, проверки идут из памяти,
+    записи уходят в базу фоновым потоком (вход не ждёт сеть и пробуждение базы)."""
+
+    SCHEMA = """CREATE TABLE IF NOT EXISTS accounts (
+        key text PRIMARY KEY, nick text NOT NULL, salt text NOT NULL, hash text NOT NULL,
+        wins integer NOT NULL DEFAULT 0, losses integer NOT NULL DEFAULT 0, created bigint NOT NULL)"""
+
+    def __init__(self, url, json_path=None):
+        import queue
+        import threading
+        try:
+            import psycopg
+        except ImportError:
+            raise SystemExit("DATABASE_URL is set but psycopg is missing: pip install \"psycopg[binary]\"")
+        self.psycopg = psycopg
+        self.url = url
+        self.path = None
+        self.conn = None
+        self.q = queue.Queue()
+        self.data = {}
+        rows = self._run_startup()
+        for key, nick, salt, h, wins, losses, created in rows:
+            self.data[key] = {"nick": nick, "salt": salt, "hash": h,
+                              "wins": wins, "losses": losses, "created": created}
+        if not self.data and json_path and os.path.exists(json_path):
+            with open(json_path, encoding="utf-8") as f:
+                old = json.load(f)
+            for key, a in old.items():
+                self.data[key] = a
+                self._insert(key, a)
+            log.info("accounts: imported %d from %s", len(old), json_path)
+        log.info("accounts: postgres, %d loaded", len(self.data))
+        threading.Thread(target=self._writer, daemon=True).start()
+
+    def _connect(self):
+        if self.conn is None or self.conn.closed:
+            self.conn = self.psycopg.connect(self.url, autocommit=True, connect_timeout=20,
+                                             prepare_threshold=None)
+        return self.conn
+
+    def _run_startup(self):
+        for attempt in range(6):            # Neon может просыпаться несколько секунд
+            try:
+                c = self._connect()
+                c.execute(self.SCHEMA)
+                return c.execute("SELECT key, nick, salt, hash, wins, losses, created FROM accounts").fetchall()
+            except self.psycopg.OperationalError as e:
+                log.warning("database not ready (%s), retry %d", str(e).strip().splitlines()[0], attempt + 1)
+                self.conn = None
+                time.sleep(3)
+        raise SystemExit("cannot reach the database from DATABASE_URL")
+
+    def _writer(self):
+        while True:
+            sql, args = self.q.get()
+            for attempt in range(10):
+                try:
+                    self._connect().execute(sql, args)
+                    break
+                except self.psycopg.OperationalError as e:
+                    log.warning("database write failed (%s), retry %d", str(e).strip().splitlines()[0], attempt + 1)
+                    self.conn = None
+                    time.sleep(min(30, 2 ** attempt))
+                except Exception:
+                    log.exception("database write dropped: %s", sql.split()[0])
+                    break
+
+    def _insert(self, key, a):
+        self.q.put(("INSERT INTO accounts (key, nick, salt, hash, wins, losses, created) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (key) DO NOTHING",
+                    (key, a["nick"], a["salt"], a["hash"], a.get("wins", 0), a.get("losses", 0),
+                     a.get("created", int(time.time())))))
+
+    def register(self, nick, pw):
+        key = nick.lower()
+        if key in self.data:
+            return False
+        salt = secrets.token_hex(8)
+        a = {"nick": nick, "salt": salt, "hash": self._hash(pw, salt),
+             "wins": 0, "losses": 0, "created": int(time.time())}
+        self.data[key] = a
+        self._insert(key, a)
+        return True
+
+    def add_result(self, nick, win):
+        key = nick.lower()
+        a = self.data.get(key)
+        if a:
+            col = "wins" if win else "losses"
+            a[col] += 1
+            self.q.put(("UPDATE accounts SET %s = %s + 1 WHERE key = %%s" % (col, col), (key,)))
+
+    def flush(self, timeout=10):
+        end = time.monotonic() + timeout
+        while not self.q.empty() and time.monotonic() < end:
+            time.sleep(0.05)
+
+
 # ---------------------------------------------------------------- модели
 class Match:
     def __init__(self, a, b):
@@ -226,7 +326,8 @@ class Player:
 class Server:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.accounts = Accounts(cfg.accounts)
+        url = os.environ.get("DATABASE_URL")
+        self.accounts = PgAccounts(url, cfg.accounts) if url else Accounts(cfg.accounts)
         self.sleeve_ids = sleeve_ids(cfg)
         log.info("sleeves open: %d (max %d)", len(self.sleeve_ids), self.sleeve_ids[-1])
         self.players = {}              # id -> Player
