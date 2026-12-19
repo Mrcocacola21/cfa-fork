@@ -3,7 +3,9 @@
 The official Cardfight!! Area server (CFA Team) is hosted in Russia and cannot
 be reached from some countries, Ukraine among them. This project lets **anyone
 host their own lobby server**, and players join it from the normal, unmodified
-client — with chibis, locations, chat, challenges and fights.
+client — with chibis, locations, chat, challenges and fights. A short internet
+drop no longer kicks you: the game waits, reconnects and catches up on
+everything the opponent did meanwhile.
 
 > The client and card texts are CFA Team's work; the cards and art belong to
 > Bushiroad. This repository ships no game executable, no cards and no images:
@@ -19,7 +21,7 @@ Downloads: [Releases](../../releases) — `CFA-player.zip` for players,
 1. Get the Cardfight!! Area 4.25 client (`Vanguard.exe`) from CFA Team's site.
    `cardfight.ru` does not open? See [Getting the client](#getting-the-client).
 2. From **CFA-player.zip** put `wsock32.dll` next to `Vanguard.exe`
-   (v1.1 or newer is needed for Render servers).
+   (v1.1 or newer is needed for Render servers, v1.2 for surviving connection drops).
 3. Connect → in the IP box **delete** the old address and type the server
    address from the host → port `14800` → nickname, character, Log in.
    Addresses look like:
@@ -81,6 +83,27 @@ as usual. To wake it in advance, open the address in a browser ("CFA lobby
 server is awake"). While someone is online the DLL sends a keepalive, so the
 server does not fall asleep mid-game. Pushes to `main` redeploy automatically.
 
+## Connection drops
+In the original client a second without internet meant "Disconnected". Now the
+game is connected to the DLL on your own PC, and the DLL keeps the link to the
+server underneath, so the game never sees the drop:
+
+- the DLL and the server number every byte they send and keep it until the other
+  side confirms it;
+- if nothing comes from the server for 12 s (or the link breaks), the DLL shows
+  *"Connection lost. Reconnecting…"* and retries every 2 s for up to 2 minutes;
+- the server keeps the player in the lobby and in the match for 150 s
+  (`--grace`), stores everything sent to them, and tells the opponent
+  *"[server] X lost connection…"* / *"X is back."*;
+- on reconnect each side resends exactly what the other missed: the opponent's
+  moves made during the drop arrive in order, nothing is lost or doubled;
+- closing the game still ends the session at once, so the opponent is not left
+  waiting.
+
+Needs v1.2 of both the DLL and the server; older DLLs and servers keep working
+with each other as before, just without reconnecting. Against an older server a
+new DLL waits ~6 s at login to find out it has to use the plain connection.
+
 ## Getting the client
 Use the **official, unmodified** `Vanguard.exe` from CFA Team — this project
 does not patch the exe (it has an integrity check), the server picker is a
@@ -113,14 +136,16 @@ from the official site and keeps your old exe as `Vanguard_backup.exe`
   the player typed into the game's own IP box, lets the game see the "official"
   address (so the lobby turns on), and sends the connection to the typed
   server. All other network calls pass through to the system wsock32 unchanged.
-  For `*.onrender.com`, `wss://…`, `ws://…` or `http(s)://…` addresses it opens
-  a WebSocket (WinHTTP) and relays the game's bytes through a local socket.
+  The game is connected to a local socket and the DLL relays its bytes to the
+  server over TCP, or over a WebSocket (WinHTTP) for `*.onrender.com`,
+  `wss://…`, `ws://…` or `http(s)://…` addresses, in resumable sessions (see
+  [Connection drops](#connection-drops)).
   [redirector/README.md](redirector/README.md).
 
 ## Layout
 | Path | Contents |
 |---|---|
-| `server/` | the server, `start_server.bat`, end-to-end protocol test |
+| `server/` | the server, `start_server.bat`, end-to-end protocol and reconnect tests |
 | `redirector/` | `wsock32.dll` sources (C, 32-bit mingw) |
 | `render.yaml` | Render Blueprint (free web service, Frankfurt) |
 | `packaging/` | guides that go into the packs |

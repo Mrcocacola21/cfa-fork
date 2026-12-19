@@ -6,6 +6,11 @@ Protocol recovered from the decompiled client (39dll, TCP):
   frame  = uint16 LE length + body
   body   = byte type + fields; short = int16 LE; string = short length + bytes (cp1251)
 
+Resumable sessions (wsock32.dll 1.2+): the DLL starts the connection with b"CFAR" and
+wraps the game stream in small frames with byte counters, so a dropped link is resumed
+and nothing sent meanwhile is lost; see the "session layer" section. Older clients that
+speak the plain game protocol are still served as before.
+
 Run:  python cfa_server.py [--port 14800] [--host 0.0.0.0]
 Python 3.8+ standard library only (psycopg when DATABASE_URL is set).
 """
@@ -65,6 +70,19 @@ S_SPRITE = 115        # id, sprite
 S_SLEEVE_OPEN = 116   # sleeveId
 S_SEARCH = 117        # id, string
 S_ERROR = 200         # login screen: 1 no such nick, 2 password, 3 nick taken; in the lobby: kick
+
+# session layer (see SessionLink / Session)
+SESSION_MAGIC = b"CFAR"
+SESSION_VERSION = 1
+F_WELCOME = 2         # token[16] + uint64 bytes of the client stream received
+F_CLOSE = 3           # session is over (unknown token, kicked, server side closed)
+F_DATA = 4            # a piece of the game stream
+F_ACK = 5             # uint64 bytes of the peer's stream received
+F_PING = 6
+F_PONG = 7
+F_BYE = 8             # client: the game closed its socket, end the session now
+F_MAX = 1 << 20
+CHUNK = 65536
 
 ST_LOBBY, ST_FIGHT, ST_WATCH, ST_DECK, ST_SOLO = 0, 1, 2, 3, 4
 START_ROOM = 1        # room3 = global.PlayerROOM 1 after login
@@ -332,6 +350,7 @@ class Server:
         log.info("sleeves open: %d (max %d)", len(self.sleeve_ids), self.sleeve_ids[-1])
         self.players = {}              # id -> Player
         self.next_id = 1
+        self.sessions = {}             # token -> Session
 
     # --- helpers
     def online(self):
@@ -394,7 +413,10 @@ class Server:
     # --- connection
     async def handle(self, reader, writer):
         p = Player(self, reader, writer)
-        log.info("connect %s", p.peer)
+        sess = getattr(writer, "session", None)
+        if sess:
+            sess.player = p
+        log.info("connect %s%s", p.peer, " (resumable)" if sess else "")
         try:
             while True:
                 hdr = await asyncio.wait_for(reader.readexactly(2), timeout=self.cfg.idle)
@@ -718,6 +740,260 @@ def local_addresses():
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
+# ---------------------------------------------------------------- session layer
+# One Session lives as long as the player's game connection; links (TCP or WebSocket
+# connections from the DLL) come and go under it. Both sides count the bytes of the
+# other side's game stream they have received and keep what they sent until the peer
+# acknowledges it. A new link starts with  "CFAR" ver token[16] received[u64]:
+# all-zero token = new session. The server answers F_WELCOME with its own counter,
+# and each side resends whatever the other has not got. Frames: type u8, len u32 LE, data.
+class SessionLink:
+    def __init__(self, writer):
+        self.w = writer
+        self.last_rx = time.monotonic()
+        self.closed = False
+
+    def send(self, ftype, data=b""):
+        if self.closed or self.w.is_closing():
+            return
+        for i in range(0, max(len(data), 1), CHUNK):
+            part = data[i:i + CHUNK]
+            self.w.write(struct.pack("<BI", ftype, len(part)) + part)
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.w.close()
+
+
+class SessionWriter:
+    """What Server.handle writes to: buffered in the session, survives link drops."""
+
+    def __init__(self, session, peer):
+        self.session = session
+        self.peer = peer
+
+    def write(self, data):
+        self.session.write(data)
+
+    async def drain(self):
+        link = self.session.link
+        if link and not link.closed:
+            try:
+                await link.w.drain()
+            except (ConnectionError, OSError):
+                pass
+
+    def is_closing(self):
+        return self.session.closing
+
+    def close(self):
+        self.session.kill()
+
+    def get_extra_info(self, name, default=None):
+        return self.peer if name == "peername" else default
+
+
+class Session:
+    MAX_BUF = 8 << 20
+
+    def __init__(self, srv, token, peer):
+        self.srv = srv
+        self.token = token
+        self.game_reader = asyncio.StreamReader()
+        self.writer = SessionWriter(self, peer)
+        self.out = bytearray()         # sent to the client, not yet acknowledged
+        self.out_base = 0              # stream offset of out[0]
+        self.rcv = 0                   # bytes of the client's stream received
+        self.acked = 0                 # rcv value last acknowledged to the client
+        self.link = None
+        self.player = None
+        self.closing = False
+        self.lost_at = None
+        self.expire = None
+        self.task = asyncio.ensure_future(self.run())
+
+    async def run(self):
+        try:
+            await self.srv.handle(self.game_reader, self.writer)
+        finally:
+            self.closing = True
+            if self.expire:
+                self.expire.cancel()
+            if self.link:
+                self.link.send(F_CLOSE)
+                self.link.close()
+            self.srv.sessions.pop(self.token, None)
+
+    # game side
+    def write(self, data):
+        if self.closing:
+            return
+        self.out += data
+        if self.link:
+            self.link.send(F_DATA, bytes(data))
+        if len(self.out) > self.MAX_BUF:
+            log.warning("session buffer overflow, closing %s", self.nick())
+            self.kill()
+
+    def kill(self):
+        if not self.closing:
+            self.closing = True
+            self.game_reader.feed_eof()
+
+    def nick(self):
+        return self.player.nick if self.player else "?"
+
+    # link side
+    def can_resume(self, peer_rcv):
+        return not self.closing and self.out_base <= peer_rcv <= self.out_base + len(self.out)
+
+    def ack(self, off):
+        if self.out_base < off <= self.out_base + len(self.out):
+            del self.out[:off - self.out_base]
+            self.out_base = off
+
+    def on_data(self, data):
+        self.rcv += len(data)
+        self.game_reader.feed_data(data)
+
+    def attach(self, link, peer_rcv):
+        self.ack(peer_rcv)
+        if self.expire:
+            self.expire.cancel()
+            self.expire = None
+        old, self.link = self.link, link
+        if old:
+            old.close()
+        link.send(F_WELCOME, self.token + struct.pack("<Q", self.rcv))
+        self.acked = self.rcv
+        if self.out:
+            link.send(F_DATA, bytes(self.out))
+        if self.lost_at is not None:
+            log.info("resumed %s after %.1f s, resent %d bytes", self.nick(),
+                     time.monotonic() - self.lost_at, len(self.out))
+            self.lost_at = None
+            self.tell_opponent(f"[server] {self.nick()} is back.")
+
+    def detach(self, link):
+        if self.link is not link:
+            return
+        self.link = None
+        if self.closing:
+            return
+        self.lost_at = time.monotonic()
+        grace = self.srv.cfg.grace
+        log.info("link lost %s, holding the session for %d s", self.nick(), grace)
+        self.expire = asyncio.get_running_loop().call_later(grace, self.kill)
+        self.tell_opponent(f"[server] {self.nick()} lost connection, waiting up to {grace} s for them...")
+
+    def tell_opponent(self, text):
+        p = self.player
+        if p and p.logged_in and p.match:
+            m = p.match
+            for o in (m.other(p), *m.watchers):
+                o.send(Writer(S_CHAT).string(text))
+
+
+async def session_ticker(link, sess):
+    """Acks, pings and dead-link detection for one link."""
+    n = 0
+    while not link.closed:
+        await asyncio.sleep(1)
+        n += 1
+        if sess.link is not link:
+            break
+        if sess.rcv != sess.acked:
+            sess.acked = sess.rcv
+            link.send(F_ACK, struct.pack("<Q", sess.rcv))
+        if n % 5 == 0:
+            link.send(F_PING)
+        if time.monotonic() - link.last_rx > 20:
+            log.info("link timeout %s", sess.nick())
+            link.close()
+            break
+
+
+async def serve_session(srv, reader, writer):
+    try:
+        hdr = await asyncio.wait_for(reader.readexactly(1 + 16 + 8), timeout=15)
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError):
+        writer.close()
+        return
+    token, (peer_rcv,) = hdr[1:17], struct.unpack("<Q", hdr[17:25])
+    link = SessionLink(writer)
+    if token == bytes(16):
+        token = secrets.token_bytes(16)
+        sess = Session(srv, token, writer.get_extra_info("peername"))
+        srv.sessions[token] = sess
+    else:
+        sess = srv.sessions.get(token)
+        if not sess or not sess.can_resume(peer_rcv):
+            log.info("resume refused (%s)", "unknown session" if not sess else "bad counter")
+            link.send(F_CLOSE)
+            link.close()
+            return
+    sess.attach(link, peer_rcv)
+    ticker = asyncio.ensure_future(session_ticker(link, sess))
+    try:
+        while True:
+            h = await reader.readexactly(5)
+            ftype, n = h[0], struct.unpack("<I", h[1:])[0]
+            if n > F_MAX:
+                break
+            data = await reader.readexactly(n) if n else b""
+            link.last_rx = time.monotonic()
+            if sess.link is not link:
+                break                   # a newer link took over
+            if ftype == F_DATA:
+                sess.on_data(data)
+            elif ftype == F_ACK and n == 8:
+                sess.ack(struct.unpack("<Q", data)[0])
+            elif ftype == F_PING:
+                link.send(F_PONG)
+            elif ftype == F_BYE:
+                sess.kill()
+                break
+    except (asyncio.IncompleteReadError, ConnectionError, OSError):
+        pass
+    finally:
+        ticker.cancel()
+        sess.detach(link)
+        link.close()
+
+
+async def serve_conn(srv, reader, writer):
+    """Entry point for both transports: a resumable session or a plain old client."""
+    try:
+        head = await asyncio.wait_for(reader.readexactly(4), timeout=srv.cfg.idle)
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError):
+        writer.close()
+        return
+    if head == SESSION_MAGIC:
+        await serve_session(srv, reader, writer)
+        return
+    game = asyncio.StreamReader()
+    game.feed_data(head)
+
+    async def pump():
+        try:
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                game.feed_data(data)
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            game.feed_eof()
+
+    t = asyncio.ensure_future(pump())
+    try:
+        await srv.handle(game, writer)
+    finally:
+        t.cancel()
+
+
 class WsWriter:
     """Like asyncio.StreamWriter: write() sends a binary WebSocket frame."""
 
@@ -809,7 +1085,7 @@ async def ws_handle(srv, reader, writer):
     await writer.drain()
     fwd = hdrs.get("x-forwarded-for", "").split(",")[0].strip()
     peer = (fwd, 0) if fwd else writer.get_extra_info("peername")
-    game_reader = asyncio.StreamReader()
+    stream = asyncio.StreamReader()      # bytes of binary messages, in order
     ww = WsWriter(writer, peer)
 
     async def pump():
@@ -817,7 +1093,7 @@ async def ws_handle(srv, reader, writer):
             while True:
                 op, data = await ws_read_frame(reader)
                 if op in (0x0, 0x2):
-                    game_reader.feed_data(data)
+                    stream.feed_data(data)
                 elif op == 0x9:
                     writer.write(ws_frame(0xA, data))
                 elif op == 0x8:
@@ -826,11 +1102,11 @@ async def ws_handle(srv, reader, writer):
         except (asyncio.IncompleteReadError, ConnectionError, OSError):
             pass
         finally:
-            game_reader.feed_eof()
+            stream.feed_eof()
 
     t = asyncio.ensure_future(pump())
     try:
-        await srv.handle(game_reader, ww)
+        await serve_conn(srv, stream, ww)
     finally:
         t.cancel()
 
@@ -862,6 +1138,8 @@ async def main():
     ap.add_argument("--sync-delay", type=float, default=1.5, help="seconds after login before sending the location's players")
     ap.add_argument("--auto-register", action="store_true", help="register unknown nicknames on login")
     ap.add_argument("--motd", default="Welcome to the private CFA server!")
+    ap.add_argument("--grace", type=int, default=150,
+                    help="seconds to hold a player whose link dropped (resumable clients)")
     ap.add_argument("--ws-port", type=int, help="also accept WebSocket players on this port (Render etc.)")
     ap.add_argument("--no-tcp", action="store_true", help="do not open the plain TCP port")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -871,7 +1149,7 @@ async def main():
     srv = Server(cfg)
     servers = []
     if not cfg.no_tcp:
-        servers.append(await asyncio.start_server(srv.handle, cfg.host, cfg.port))
+        servers.append(await asyncio.start_server(lambda r, w: serve_conn(srv, r, w), cfg.host, cfg.port))
         log.info("listening on %s:%d", cfg.host, cfg.port)
     if cfg.ws_port:
         servers.append(await asyncio.start_server(lambda r, w: ws_handle(srv, r, w), cfg.host, cfg.ws_port))

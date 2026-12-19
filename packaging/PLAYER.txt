@@ -29,6 +29,12 @@ IF THE SERVER IS ON RENDER (*.onrender.com)
   "Waking up the server..." window appears and the game waits up to 3 minutes,
   usually about one. Then it logs in by itself.
 
+IF YOUR INTERNET DROPS FOR A MOMENT
+  You are not kicked any more. A "Connection lost. Reconnecting..." window
+  appears; when the internet is back (within 2 minutes) the game continues and
+  gets everything the opponent did meanwhile. Your opponent sees a note in the
+  table chat. (Needs this DLL, v1.2+, and a server updated to v1.2+.)
+
 IF THE HOST USES RADMIN VPN
   Install Radmin VPN (radmin-vpn.com), "Network -> Join network", enter the
   network name and password from the host. The server address is the host's

@@ -20,6 +20,21 @@ remembered; `connect()` to the official address goes there instead. The last
 server is saved to `cfa_server.ini` and reused if the box is left at
 `78.107.248.143`. Log: `cfa_redirect.log`. Delete the DLL to undo everything.
 
+## Resumable sessions (v1.2)
+The game is always connected to a local socket `127.0.0.1:N`; two threads relay
+its bytes to the server over TCP or WebSocket. With a v1.2+ server the link is a
+resumable session (protocol in `../server/README.md`):
+
+- the game's outgoing bytes are kept until the server acknowledges them, the
+  server's bytes are counted;
+- nothing from the server for 12 s or a broken link → *"Connection lost.
+  Reconnecting…"*, a retry every 2 s for up to 2 minutes, then the missed data is
+  resent both ways and the game simply carries on;
+- when the game window is destroyed (hook on the game thread) or the game closes
+  its socket, a BYE frame ends the session at once;
+- a server that does not answer the greeting within 6 s gets a plain connection
+  (no resume), so old servers keep working.
+
 ```ini
 [server]
 host=26.1.2.3         ; IP or host name
