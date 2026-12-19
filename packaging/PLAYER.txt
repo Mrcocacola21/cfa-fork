@@ -16,12 +16,18 @@ HOW TO JOIN
         26.10.20.30          (Radmin VPN)
         192.168.1.50            (same home network / Wi-Fi)
         1.2.3.4:15000           (if the server uses another port)
+        cfa-server.onrender.com (a server on Render)
   3. Leave the port at 14800 (or type the host's port if they told you).
   4. Nickname, character, Log in. If the nickname is new, the server
      registers it with that password. Remember the password for next time.
 
   The last server is remembered: if you leave 78.107.248.143 in the box next
   time, the game goes to the same server as last time.
+
+IF THE SERVER IS ON RENDER (*.onrender.com)
+  No VPN needed. If nobody played for a while the server is asleep: a small
+  "Waking up the server..." window appears and the game waits up to 3 minutes,
+  usually about one. Then it logs in by itself.
 
 IF THE HOST USES RADMIN VPN
   Install Radmin VPN (radmin-vpn.com), "Network -> Join network", enter the

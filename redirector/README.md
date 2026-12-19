@@ -31,7 +31,7 @@ port=14800
 pacman -S mingw-w64-i686-gcc
 python gen.py            # exports.txt -> stubs.S, wsock32.def, names.h
 gcc -O2 -s -shared -Wall -o wsock32.dll redirect.c stubs.S wsock32.def \
-    -lws2_32 -static-libgcc -Wl,--enable-stdcall-fixup
+    -lws2_32 -lwinhttp -static-libgcc -Wl,--enable-stdcall-fixup
 ```
 `exports.txt` was taken from `C:\Windows\SysWOW64\wsock32.dll` (`objdump -p`).
 The ready-made player pack: `python tools/make_dist.py` → `dist/CFA-player.zip`.

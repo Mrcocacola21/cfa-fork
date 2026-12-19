@@ -36,6 +36,22 @@ Details: [packaging/PLAYER.txt](packaging/PLAYER.txt).
 
 Details: [packaging/HOST.txt](packaging/HOST.txt).
 
+### Free 24/7 server on Render (no PC, no VPN, no card)
+Render's free plan only lets web traffic in, so the server also speaks
+WebSocket and `wsock32.dll` tunnels the game connection through it.
+1. Fork or push this repo to your GitHub, sign in to [Render](https://render.com)
+   with GitHub → **New → Blueprint** → pick the repo. `render.yaml` creates a free
+   web service `cfa-server` in Frankfurt.
+2. Players type the service address, e.g. `cfa-server-xxxx.onrender.com`, into the
+   game's IP box. Nobody needs Radmin.
+
+The free service **sleeps after 15 minutes without players** and takes about a
+minute to wake up. Nothing to do about it on the player side: the DLL shows
+*"Waking up the server…"* and keeps retrying for up to 3 minutes, then the
+game logs in as usual. To wake it in advance, open the address in a browser.
+A restart wipes the disk, so accounts are not kept — the server registers
+any nickname on login (`--auto-register`).
+
 ## Getting the client
 Use the **official, unmodified** `Vanguard.exe` from CFA Team — this project
 does not patch the exe, the server picker is a separate DLL. Tested with
@@ -53,13 +69,16 @@ Changing your DNS to `1.1.1.1` / `8.8.8.8` works too.
 ## How it works
 - **Server** (`server/cfa_server.py`) — a reimplementation of the CFA lobby
   protocol (39dll, TCP): accounts, locations, chat, challenges, move relay,
-  spectators. Python 3.8+ standard library only. Protocol: [server/README.md](server/README.md).
+  spectators. Python 3.8+ standard library only. With `--ws-port` it also
+  accepts the same stream over WebSocket (for hosts like Render). Protocol: [server/README.md](server/README.md).
 - **Server picker** (`redirector/`) — the client enables the lobby only for the
   official `78.107.248.143:14800`, and `Vanguard.exe` has an integrity check
   (patching the exe makes the game quit silently). So a `wsock32.dll` goes next
   to the game: the game sees the "official" address and enables the lobby,
   while the connection goes to the server the player typed into the IP box.
   All other network calls pass through to the system wsock32 unchanged.
+  For `wss://…`, `ws://…` or `*.onrender.com` addresses the DLL opens a
+  WebSocket (WinHTTP) and relays the game's bytes through a local socket.
   [redirector/README.md](redirector/README.md).
 
 ## Layout
@@ -75,10 +94,11 @@ Changing your DNS to `1.1.1.1` / `8.8.8.8` works too.
 ## For developers
 ```
 python server/test_server.py        # protocol test (ALL OK)
+python server/test_server.py --ws   # same over WebSocket
 
 # wsock32.dll (MSYS2: pacman -S mingw-w64-i686-gcc)
 cd redirector && python gen.py
-gcc -O2 -s -shared -Wall -o wsock32.dll redirect.c stubs.S wsock32.def -lws2_32 -static-libgcc -Wl,--enable-stdcall-fixup
+gcc -O2 -s -shared -Wall -o wsock32.dll redirect.c stubs.S wsock32.def -lws2_32 -lwinhttp -static-libgcc -Wl,--enable-stdcall-fixup
 
 python tools/make_dist.py           # dist/CFA-player.zip, dist/CFA-server.zip
 ```

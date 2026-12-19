@@ -24,13 +24,65 @@ def frame(mtype, *fields):
     return struct.pack("<H", len(b)) + bytes(b)
 
 
+WS = "--ws" in sys.argv
+WS_PORT = 14898
+
+
+class _WsOut:
+    """Клиентская сторона WebSocket: маскированные бинарные кадры."""
+    def __init__(self, w):
+        self.w = w
+
+    def write(self, data):
+        mask = os.urandom(4)
+        n = len(data)
+        hdr = struct.pack("!BB", 0x82, 0x80 | n) if n < 126 else struct.pack("!BBH", 0x82, 0x80 | 126, n)
+        self.w.write(hdr + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(data)))
+
+    def close(self):
+        self.w.close()
+
+
+async def ws_connect(host, port):
+    r, w = await asyncio.open_connection(host, port)
+    w.write(b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    head = await r.readuntil(b"\r\n\r\n")
+    assert b" 101 " in head and b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in head, head
+    game = asyncio.StreamReader()
+
+    async def pump():
+        try:
+            while True:
+                b1, b2 = await r.readexactly(2)
+                n = b2 & 0x7F
+                if n == 126:
+                    (n,) = struct.unpack("!H", await r.readexactly(2))
+                data = await r.readexactly(n)
+                if b1 & 0x0F == 0x2:
+                    game.feed_data(data)
+                elif b1 & 0x0F == 0x8:
+                    break
+        except Exception:
+            pass
+        game.feed_eof()
+    asyncio.get_running_loop().create_task(pump())
+    out = _WsOut(w)
+    out.write(b"")  # пустой бинарный кадр не должен ломать сервер
+    w.write(bytes([0x81, 0x80 | 2]) + b"\0\0\0\0" + b"ka")  # текстовый keepalive
+    return game, out
+
+
 class Client:
     def __init__(self, name):
         self.name = name
         self.msgs = []
 
     async def connect(self):
-        self.r, self.w = await asyncio.open_connection("127.0.0.1", PORT)
+        if WS:
+            self.r, self.w = await ws_connect("127.0.0.1", WS_PORT)
+        else:
+            self.r, self.w = await asyncio.open_connection("127.0.0.1", PORT)
         asyncio.get_running_loop().create_task(self._pump())
 
     async def _pump(self):
@@ -154,7 +206,8 @@ def main():
     acc = os.path.join(tempfile.mkdtemp(), "acc.json")
     here = os.path.dirname(os.path.abspath(__file__))
     srv = subprocess.Popen([sys.executable, os.path.join(here, "cfa_server.py"), "--port", str(PORT),
-                            "--accounts", acc, "--sleeves", "5"])
+                            "--accounts", acc, "--sleeves", "5"]
+                           + (["--ws-port", str(WS_PORT)] if WS else []))
     time.sleep(1.0)
     try:
         asyncio.run(run())

@@ -27,6 +27,11 @@ HOW FRIENDS REACH YOU (pick one)
      your ISP gives you a public ("white") IP.
   4. A VPS (Oracle Cloud Free Tier, any host): run cfa_server.py there and
      open port 14800 in the provider's firewall and in the OS.
+  5. Render (free, no card, no PC): see "Free 24/7 server on Render" in the
+     project README. Players type the service address, e.g.
+     cfa-server-xxxx.onrender.com (https:// in front is fine). It sleeps after 15 minutes without
+     players; the first player waits about a minute while it wakes up.
+     Run it yourself with: cfa_server.py --no-tcp --ws-port PORT --auto-register
 
 PLAYERS
   Each player needs wsock32.dll from the player pack next to Vanguard.exe,

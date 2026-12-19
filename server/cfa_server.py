@@ -11,6 +11,7 @@
 """
 import argparse
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -611,6 +612,128 @@ def local_addresses():
     return [(ip, text) for _, text, ip in sorted(out)]
 
 
+# --- WebSocket-вход (для хостингов, где наружу открыт только HTTP: Render и т.п.)
+# Игровой поток идёт бинарными сообщениями как есть; текстовые сообщения - keepalive от DLL.
+WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+class WsWriter:
+    """Похож на asyncio.StreamWriter: write() шлёт бинарный кадр WebSocket."""
+
+    def __init__(self, writer, peer):
+        self.w = writer
+        self.peer = peer
+        self.closed = False
+
+    def write(self, data):
+        if self.closed or self.w.is_closing():
+            return
+        self.w.write(ws_frame(0x2, data))
+
+    async def drain(self):
+        await self.w.drain()
+
+    def is_closing(self):
+        return self.closed or self.w.is_closing()
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            try:
+                self.w.write(ws_frame(0x8, b"\x03\xe8"))
+            except Exception:
+                pass
+            self.w.close()
+
+    def get_extra_info(self, name, default=None):
+        return self.peer if name == "peername" else self.w.get_extra_info(name, default)
+
+
+def ws_frame(op, data):
+    n = len(data)
+    if n < 126:
+        hdr = struct.pack("!BB", 0x80 | op, n)
+    elif n < 65536:
+        hdr = struct.pack("!BBH", 0x80 | op, 126, n)
+    else:
+        hdr = struct.pack("!BBQ", 0x80 | op, 127, n)
+    return hdr + data
+
+
+async def ws_read_frame(reader):
+    b1, b2 = await reader.readexactly(2)
+    op, n = b1 & 0x0F, b2 & 0x7F
+    if n == 126:
+        (n,) = struct.unpack("!H", await reader.readexactly(2))
+    elif n == 127:
+        (n,) = struct.unpack("!Q", await reader.readexactly(8))
+    if n > 1 << 20:
+        raise ConnectionError("ws frame too big")
+    mask = await reader.readexactly(4) if b2 & 0x80 else None
+    data = await reader.readexactly(n) if n else b""
+    if mask:
+        data = bytes(c ^ mask[i & 3] for i, c in enumerate(data))
+    return op, data
+
+
+async def ws_handle(srv, reader, writer):
+    try:
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=15)
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+        writer.close()
+        return
+    lines = head.decode("latin-1").split("\r\n")
+    hdrs = {}
+    for ln in lines[1:]:
+        if ":" in ln:
+            k, v = ln.split(":", 1)
+            hdrs[k.strip().lower()] = v.strip()
+    key = hdrs.get("sec-websocket-key")
+    if "websocket" not in hdrs.get("upgrade", "").lower() or not key:
+        online = sum(1 for p in srv.players.values() if p.logged_in)
+        body = ("CFA lobby server is awake. Players online: %d\n" % online).encode()
+        method = lines[0].split(" ", 1)[0] if lines else "GET"
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                     b"Content-Length: %d\r\nConnection: close\r\n\r\n" % len(body)
+                     + (b"" if method == "HEAD" else body))
+        try:
+            await writer.drain()
+        except ConnectionError:
+            pass
+        writer.close()
+        return
+    accept = base64.b64encode(hashlib.sha1(key.encode() + WS_GUID).digest())
+    writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                 b"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+    await writer.drain()
+    fwd = hdrs.get("x-forwarded-for", "").split(",")[0].strip()
+    peer = (fwd, 0) if fwd else writer.get_extra_info("peername")
+    game_reader = asyncio.StreamReader()
+    ww = WsWriter(writer, peer)
+
+    async def pump():
+        try:
+            while True:
+                op, data = await ws_read_frame(reader)
+                if op in (0x0, 0x2):
+                    game_reader.feed_data(data)
+                elif op == 0x9:
+                    writer.write(ws_frame(0xA, data))
+                elif op == 0x8:
+                    break
+                # 0x1 (текст) = keepalive, 0xA = pong - игнорируем
+        except (asyncio.IncompleteReadError, ConnectionError, OSError):
+            pass
+        finally:
+            game_reader.feed_eof()
+
+    t = asyncio.ensure_future(pump())
+    try:
+        await srv.handle(game_reader, ww)
+    finally:
+        t.cancel()
+
+
 def print_banner(cfg):
     line = "=" * 64
     print(line)
@@ -638,16 +761,25 @@ async def main():
     ap.add_argument("--sync-delay", type=float, default=1.5, help="seconds after login before sending the location's players")
     ap.add_argument("--auto-register", action="store_true", help="register unknown nicknames on login")
     ap.add_argument("--motd", default="Welcome to the private CFA server!")
+    ap.add_argument("--ws-port", type=int, help="also accept WebSocket players on this port (Render etc.)")
+    ap.add_argument("--no-tcp", action="store_true", help="do not open the plain TCP port")
     ap.add_argument("-v", "--verbose", action="store_true")
     cfg = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if cfg.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     srv = Server(cfg)
-    server = await asyncio.start_server(srv.handle, cfg.host, cfg.port)
-    log.info("listening on %s:%d", cfg.host, cfg.port)
-    print_banner(cfg)
-    async with server:
-        await server.serve_forever()
+    servers = []
+    if not cfg.no_tcp:
+        servers.append(await asyncio.start_server(srv.handle, cfg.host, cfg.port))
+        log.info("listening on %s:%d", cfg.host, cfg.port)
+    if cfg.ws_port:
+        servers.append(await asyncio.start_server(lambda r, w: ws_handle(srv, r, w), cfg.host, cfg.ws_port))
+        log.info("websocket on %s:%d", cfg.host, cfg.ws_port)
+    if not servers:
+        raise SystemExit("nothing to listen on: drop --no-tcp or give --ws-port")
+    if not cfg.no_tcp:
+        print_banner(cfg)
+    await asyncio.gather(*(s.serve_forever() for s in servers))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+# Render Blueprint: free 24/7 lobby server without a card or a VPS.
+# Players type the service address (https://<name>.onrender.com) into the game's IP box.
+services:
+  - type: web
+    name: cfa-server
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: echo "no build step - standard library only"
+    startCommand: python server/cfa_server.py --no-tcp --ws-port $PORT --auto-register
+    healthCheckPath: /
+    autoDeploy: true
