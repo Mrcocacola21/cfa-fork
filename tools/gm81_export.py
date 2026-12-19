@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-Экспорт кода из .gm81 (результат GM8Decompiler) в дерево текстовых файлов.
+Export code from a .gm81 (GM8Decompiler output) into a tree of text files.
 
     python gm81_export.py Vanguard.gm81 out_dir
 
-Пишет:
+Writes:
   scripts/<name>.gml
   objects/<name>/<Event>.gml  + objects/<name>/object.json
   rooms/<name>/creation.gml   + rooms/<name>/instances.gml
 
-Формат взят из OpenGMK gm8decompiler/src/gmk.rs: каждый ресурс — отдельный
-zlib-блок: u32 exists, pascal name, f64 timestamp, u32 version, ...
+Format taken from OpenGMK gm8decompiler/src/gmk.rs: every resource is a separate
+zlib block: u32 exists, pascal name, f64 timestamp, u32 version, ...
 """
 import json
 import os
@@ -169,7 +169,7 @@ def main(src, out):
         try:
             name = r.s(); r.f64(); ver = r.u32()
             if ver == 800 and r.p + 4 <= len(b):
-                # у спрайтов/звуков/шрифтов тоже 800; скрипт = одна строка до конца блока
+                # sprites/sounds/fonts are also 800; a script = one string up to the end of the block
                 (n,) = struct.unpack_from("<I", b, r.p)
                 if r.p + 4 + n == len(b):
                     scripts.append((name, r.s()))

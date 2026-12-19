@@ -1,4 +1,4 @@
-# игровые бинарники и ассеты не коммитим
+# game binaries and assets are not committed
 *.exe
 *.gm81
 *.gmk
@@ -8,7 +8,7 @@
 *.gif
 *.zip
 
-# данные сервера
+# server data
 server/accounts.json
 server/*.tmp
 

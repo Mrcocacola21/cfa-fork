@@ -1,21 +1,21 @@
 /*
- * wsock32.dll-прокси для Cardfight!! Area.
+ * wsock32.dll proxy for Cardfight!! Area.
  *
- * Клиент включает лобби только при адресе 78.107.248.143:14800, а сам exe
- * защищён проверкой целостности, поэтому адрес меняем не в exe, а на лету:
- * игра и её 39dll грузят wsock32.dll сначала из папки игры. Эта DLL отдаёт
- * все функции настоящей системной wsock32.dll, а connect() на
- * 78.107.248.143:14800 переводит на выбранный сервер. Адрес игрок вводит прямо
- * в окна игры «Enter IP-address» (ip, ip:порт или имя) и «Enter port»; игре
- * DLL отдаёт официальные значения, чтобы включилось лобби. Последний сервер
- * записывается в cfa_server.ini рядом с exe; если окно не перехватилось
- * (оставили 78.107.248.143), connect() берёт адрес оттуда:
+ * The client enables the lobby only for 78.107.248.143:14800, and the exe itself
+ * has an integrity check, so the address is changed on the fly instead of in the exe:
+ * the game and its 39dll load wsock32.dll from the game folder first. This DLL
+ * forwards every function to the real system wsock32.dll, and connect() to
+ * 78.107.248.143:14800 goes to the chosen server. The player types the address
+ * into the game's own "Enter IP-address" (ip, ip:port or a name) and "Enter port"
+ * boxes; the DLL hands the game the official values so the lobby turns on. The last
+ * server is saved to cfa_server.ini next to the exe; if the prompt was not caught
+ * (78.107.248.143 left as is), connect() takes the address from there:
  *
  *     [server]
- *     host=26.1.2.3           ; IP или имя
+ *     host=26.1.2.3           ; IP or name
  *     port=14800
  *
- * Лог: cfa_redirect.log рядом с exe.
+ * Log: cfa_redirect.log next to the exe.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -47,7 +47,7 @@ static void logmsg(const char *fmt, ...)
 
 static void init_paths(void)
 {
-    GetModuleFileNameA(NULL, ini_path, MAX_PATH);          /* папка exe */
+    GetModuleFileNameA(NULL, ini_path, MAX_PATH);          /* exe folder */
     char *slash = strrchr(ini_path, '\\');
     if (slash) slash[1] = 0; else ini_path[0] = 0;
     strcpy(log_path, ini_path);
@@ -58,7 +58,7 @@ static void init_paths(void)
 static BOOL load_real(void)
 {
     char path[MAX_PATH];
-    UINT n = GetSystemDirectoryA(path, MAX_PATH);  /* у 32-битного процесса это SysWOW64 */
+    UINT n = GetSystemDirectoryA(path, MAX_PATH);  /* SysWOW64 for a 32-bit process */
     if (!n || n > MAX_PATH - 20) return FALSE;
     strcat(path, "\\wsock32.dll");
     real_dll = LoadLibraryA(path);
@@ -69,13 +69,13 @@ static BOOL load_real(void)
     return real_connect != NULL;
 }
 
-/* ---------- родные окна игры «Enter IP» / «Enter port» ----------
- * Окна рисует gm82cfaext.dll и читает ответ через GetDlgItemTextW.
- * Игрок пишет что хочет (ip, ip:порт, имя), а игре мы отдаём
- * «официальные» 78.107.248.143 / 14800 — тогда включается лобби.
- * Настоящий адрес запоминаем и используем в connect().
+/* ---------- the game's own "Enter IP" / "Enter port" prompts ----------
+ * They are drawn by gm82cfaext.dll, which reads the answer with GetDlgItemTextW.
+ * The player types anything (ip, ip:port, a name) and the game gets the
+ * "official" 78.107.248.143 / 14800, which turns the lobby on.
+ * The real address is remembered and used in connect().
  */
-static char typed_host[256];            /* введено в этом запуске */
+static char typed_host[256];            /* typed during this run */
 static int typed_port;
 static int have_typed;
 
@@ -97,7 +97,7 @@ static void stash_ip(const wchar_t *w)
     have_typed = 1;
 }
 
-/* Какое это окно: 1 = «Enter IP-address», 2 = «Enter port», 0 = другое. */
+/* Which prompt this is: 1 = "Enter IP-address", 2 = "Enter port", 0 = other. */
 static BOOL CALLBACK scan_static(HWND c, LPARAM lp)
 {
     wchar_t txt[128];
@@ -107,9 +107,9 @@ static BOOL CALLBACK scan_static(HWND c, LPARAM lp)
     return TRUE;
 }
 
-/* Перехват USER32!GetDlgItemTextW. Хотпатч: в 5 байт перед функцией пишем
- * jmp на нас, а её первые 2 байта (mov edi,edi) — короткий прыжок туда.
- * Оригинал вызываем с адреса функция + 2. */
+/* Hook USER32!GetDlgItemTextW. Hot-patch: the 5 bytes before the function get a
+ * jmp to us, and its first 2 bytes (mov edi,edi) a short jump back to them.
+ * The original is called at function + 2. */
 typedef UINT (WINAPI *gdit_fn)(HWND, int, LPWSTR, int);
 static gdit_fn orig_gdit;
 
@@ -159,10 +159,10 @@ static void hook_gdit(void)
 }
 
 
-/* ---------- WebSocket-туннель (Render и другие хостинги «только HTTP») ----------
- * Адрес вида wss://host[/path], ws://host:port или *.onrender.com.
- * Игра подключается к локальному сокету 127.0.0.1:N, а мы гоняем байты
- * бинарными сообщениями WebSocket. Спящий сервер будим повторами до ~3 минут. */
+/* ---------- WebSocket tunnel (Render and other "HTTP only" hosts) ----------
+ * Addresses like wss://host[/path], ws://host:port or *.onrender.com.
+ * The game connects to a local socket 127.0.0.1:N and we move the bytes as
+ * binary WebSocket messages. A sleeping server is woken by retrying for up to ~3 minutes. */
 typedef struct { int secure; char host[256]; int port; char path[256]; } wsurl;
 
 static int parse_ws(const char *in, int port_hint, wsurl *u)
@@ -220,13 +220,13 @@ static HINTERNET ws_try(HINTERNET ses, const wsurl *u, DWORD *status)
         if (*status == 101) ws = WinHttpWebSocketCompleteUpgrade(req, 0);
     }
     if (req) WinHttpCloseHandle(req);
-    if (!ws) WinHttpCloseHandle(con);   /* при успехе con живёт вместе с ws */
+    if (!ws) WinHttpCloseHandle(con);   /* on success con lives on with ws */
     return ws;
 }
 
 typedef struct { SOCKET lst, loc; HINTERNET ws; volatile LONG dead; } tunnel;
 
-static DWORD WINAPI ws_down(LPVOID arg)      /* сервер -> игра */
+static DWORD WINAPI ws_down(LPVOID arg)      /* server -> game */
 {
     tunnel *t = arg;
     static char buf[65536];
@@ -249,7 +249,7 @@ out:
     return 0;
 }
 
-static DWORD WINAPI ws_up(LPVOID arg)        /* игра -> сервер (+ keepalive) */
+static DWORD WINAPI ws_up(LPVOID arg)        /* game -> server (+ keepalive) */
 {
     tunnel *t = arg;
     static char buf[65536];
@@ -265,7 +265,7 @@ static DWORD WINAPI ws_up(LPVOID arg)        /* игра -> сервер (+ keep
         struct timeval tv = {20, 0};
         int r = select(0, &rf, NULL, NULL, &tv);
         if (r < 0) break;
-        if (r == 0) {                          /* Render засыпает без входящих сообщений */
+        if (r == 0) {                          /* Render sleeps without inbound messages */
             if (GetTickCount() - last > 60000) {
                 if (WinHttpWebSocketSend(t->ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, "ka", 2) != NO_ERROR) break;
                 last = GetTickCount();
@@ -281,10 +281,10 @@ static DWORD WINAPI ws_up(LPVOID arg)        /* игра -> сервер (+ keep
     WinHttpWebSocketClose(t->ws, 1000, NULL, 0);
     closesocket(t->loc);
     logmsg("websocket tunnel closed");
-    return 0;                                   /* tunnel/handles не освобождаем: одна сессия на запуск, мелочь */
+    return 0;                                   /* tunnel/handles are not freed: one session per run, negligible */
 }
 
-/* Открыть туннель; в out - локальный адрес, куда подключить игру. */
+/* Open the tunnel; out receives the local address to connect the game to. */
 static int ws_tunnel(const wsurl *u, struct sockaddr_in *out)
 {
     HINTERNET ses = WinHttpOpen(L"CFA-redirector/1.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -330,7 +330,7 @@ static int ws_tunnel(const wsurl *u, struct sockaddr_in *out)
     return 1;
 }
 
-/* Куда подключаться: введённое в окне игры, иначе host:port из ini. */
+/* Where to connect: what was typed into the game's prompt, else host:port from the ini. */
 static int target(struct sockaddr_in *out)
 {
     char host[256];
@@ -369,7 +369,7 @@ static int target(struct sockaddr_in *out)
     freeaddrinfo(res);
     char num[16];
     wsprintfA(num, "%d", port);
-    WritePrivateProfileStringA("server", "host", host, ini_path);   /* запомнить */
+    WritePrivateProfileStringA("server", "host", host, ini_path);   /* remember */
     WritePrivateProfileStringA("server", "port", num, ini_path);
     logmsg("redirect %s:%d -> %s (%s):%d", OFFICIAL_IP, OFFICIAL_PORT, host,
            inet_ntoa(out->sin_addr), port);

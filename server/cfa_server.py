@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Свой лобби-сервер для Cardfight!! Area (клиент 4.25.x).
+A community lobby server for Cardfight!! Area (client 4.25.x).
 
-Протокол восстановлен по декомпилированному клиенту (39dll, TCP):
-  кадр   = uint16 LE длина + тело
-  тело   = byte тип + поля; short = int16 LE; строка = short длина + байты (cp1251)
+Protocol recovered from the decompiled client (39dll, TCP):
+  frame  = uint16 LE length + body
+  body   = byte type + fields; short = int16 LE; string = short length + bytes (cp1251)
 
-Запуск:  python cfa_server.py [--port 14800] [--host 0.0.0.0]
-Только стандартная библиотека Python 3.8+.
+Run:  python cfa_server.py [--port 14800] [--host 0.0.0.0]
+Python 3.8+ standard library only (psycopg when DATABASE_URL is set).
 """
 import argparse
 import asyncio
@@ -23,18 +23,18 @@ import time
 
 log = logging.getLogger("cfa")
 
-# ---------------------------------------------------------------- константы
+# ---------------------------------------------------------------- constants
 # client -> server
-C_GAME = 1            # ход в партии (пересылается сопернику)
-C_REVEAL = 2          # "открыть верхнюю карту" (пересылается сопернику)
-C_MOVE = 200          # x, y   (без полей: старый список игр, игнор)
-C_CHALLENGE = 201     # targetId, textVersion  (с 1 полем: старый список, игнор)
+C_GAME = 1            # a move in a match (relayed to the opponent)
+C_REVEAL = 2          # "reveal the top card" (relayed to the opponent)
+C_MOVE = 200          # x, y   (no fields: old game list, ignored)
+C_CHALLENGE = 201     # targetId, textVersion  (one field: old list, ignored)
 C_LOGIN = 202
 C_ACCEPT = 203        # challengerId
 C_SLOT_LEGACY = 204
 C_USERLIST_LEGACY = 205
-C_BACK = 206          # вышел из партии / из меню
-C_CHAT = 207          # строка (ник уже внутри)
+C_BACK = 206          # left the match / the menu
+C_CHAT = 207          # string (nickname already inside)
 C_ROOM = 208          # roomId, x, y
 C_WATCH = 209         # playerId, textVersion
 C_SPRITE = 210        # spriteId
@@ -44,33 +44,33 @@ C_HOUSE = 213
 C_SLEEVE = 214        # sleeveId
 C_REWARD = 215
 C_STATUS = 216        # status
-C_SEARCH = 217        # строка "ищу игру"
+C_SEARCH = 217        # string "looking for a game"
 
 # server -> client
 S_GAME = 1
 S_REVEAL = 2
 S_OPP_LEFT = 15
-S_WATCH_GAME = 16     # player, затем как S_GAME
+S_WATCH_GAME = 16     # player, then like S_GAME
 S_LOGIN_OK = 100      # myId
 S_PLAYER_ADD = 101    # id, x, y, status, sprite, nick, search
 S_MATCH_START = 102   # sleeveOp, sleeveMe
 S_PLAYER_MOVE = 103   # id, x, y
-S_CHAT = 104          # строка: чат стола (ChatBox)
-S_VERSION = 105       # 0 = "скачай новую версию" и выход
+S_CHAT = 104          # string: table chat (ChatBox)
+S_VERSION = 105       # 0 = "download the new version" and quit
 S_PLAYER_DEL = 106    # id
 S_CHALLENGE = 107     # fromId, textVersion
-S_LOG = 108           # строка: чат лобби (ChatBosSer)
+S_LOG = 108           # string: lobby chat (ChatBosSer)
 S_STATUS = 109        # id, status
 S_SPRITE = 115        # id, sprite
 S_SLEEVE_OPEN = 116   # sleeveId
-S_SEARCH = 117        # id, строка
-S_ERROR = 200         # на экране логина: 1 нет ника, 2 пароль, 3 ник занят; в лобби: кик
+S_SEARCH = 117        # id, string
+S_ERROR = 200         # login screen: 1 no such nick, 2 password, 3 nick taken; in the lobby: kick
 
 ST_LOBBY, ST_FIGHT, ST_WATCH, ST_DECK, ST_SOLO = 0, 1, 2, 3, 4
-START_ROOM = 1        # room3 = global.PlayerROOM 1 после логина
+START_ROOM = 1        # room3 = global.PlayerROOM 1 after login
 
 
-# ---------------------------------------------------------------- буфер
+# ---------------------------------------------------------------- buffers
 class Writer:
     def __init__(self, mtype):
         self.b = bytearray([mtype & 0xFF])
@@ -118,7 +118,7 @@ class Reader:
         return raw.decode("cp1251", "replace")
 
 
-# ---------------------------------------------------------------- аккаунты
+# ---------------------------------------------------------------- accounts
 class Accounts:
     def __init__(self, path):
         self.path = path
@@ -161,9 +161,9 @@ class Accounts:
 
 
 class PgAccounts(Accounts):
-    """Те же аккаунты, но в Postgres (Neon и т.п.): DATABASE_URL.
-    Таблица небольшая: при старте читаем её в память, проверки идут из памяти,
-    записи уходят в базу фоновым потоком (вход не ждёт сеть и пробуждение базы)."""
+    """The same accounts, but in Postgres (Neon etc.): DATABASE_URL.
+    The table is small: it is read into memory at start, checks use memory,
+    writes go to the database from a background thread (logins never wait for the network or a waking database)."""
 
     SCHEMA = """CREATE TABLE IF NOT EXISTS accounts (
         key text PRIMARY KEY, nick text NOT NULL, salt text NOT NULL, hash text NOT NULL,
@@ -203,7 +203,7 @@ class PgAccounts(Accounts):
         return self.conn
 
     def _run_startup(self):
-        for attempt in range(6):            # Neon может просыпаться несколько секунд
+        for attempt in range(6):            # Neon may take a few seconds to wake up
             try:
                 c = self._connect()
                 c.execute(self.SCHEMA)
@@ -260,11 +260,11 @@ class PgAccounts(Accounts):
             time.sleep(0.05)
 
 
-# ---------------------------------------------------------------- модели
+# ---------------------------------------------------------------- models
 class Match:
     def __init__(self, a, b):
-        self.players = [a, b]          # a = игрок 1 для зрителей
-        self.history = []              # (playerNum, payload без типа) для зрителей
+        self.players = [a, b]          # a = player 1 for spectators
+        self.history = []              # (playerNum, payload without type) for spectators
         self.watchers = set()
 
     def other(self, p):
@@ -274,14 +274,14 @@ class Match:
         return 1 if p is self.players[0] else 2
 
 
-# Протектор, которого нет у клиента в Sprite/SleevesMini2, роняет окно выбора
-# (и матч, если его выбрал соперник). В текущей раздаче CFA есть s0..s1163 без s674.
+# A sleeve the client lacks in Sprite/SleevesMini2 crashes the sleeve picker
+# (and the match, if the opponent chose it). The current CFA files have s0..s1163 without s674.
 DEFAULT_SLEEVE_MAX = 1163
 DEFAULT_SLEEVE_MISSING = {674}
 
 
 def sleeve_ids(cfg):
-    if cfg.sleeve_dir:                  # взять ровно те, что лежат в папке клиента
+    if cfg.sleeve_dir:                  # take exactly the ones in the client folder
         import re
         ids = sorted({int(m.group(1)) for f in os.listdir(cfg.sleeve_dir)
                       if (m := re.fullmatch(r"s(\d+)\.png", f, re.I))})
@@ -307,10 +307,10 @@ class Player:
         self.text_version = 0
         self.match = None
         self.watching = None
-        self.challenges = {}           # fromId -> время
-        self.room_synced = False       # получил ли клиент список игроков своей локации
+        self.challenges = {}           # fromId -> time
+        self.room_synced = False       # has the client got its location's player list
         self.sleeve_task = None
-        self.announced = True          # видят ли его другие в локации
+        self.announced = True          # do others in the location see this player
         self.last_seen = time.monotonic()
 
     def send(self, w):
@@ -322,7 +322,7 @@ class Player:
                 .short(self.status).short(self.sprite).string(self.nick).string(self.search))
 
 
-# ---------------------------------------------------------------- сервер
+# ---------------------------------------------------------------- server
 class Server:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -333,7 +333,7 @@ class Server:
         self.players = {}              # id -> Player
         self.next_id = 1
 
-    # --- утилиты
+    # --- helpers
     def online(self):
         return [p for p in self.players.values() if p.logged_in]
 
@@ -363,7 +363,7 @@ class Server:
     def show_room_to(self, p):
         p.room_synced = True
         for o in self.in_room(p.room, exclude=p):
-            if o.announced:             # ещё не прислал координату -> покажем позже
+            if o.announced:             # no position yet -> shown later
                 p.send(o.add_msg())
 
     async def drip_sleeves(self, p, batch=10, pause=0.5):
@@ -384,14 +384,14 @@ class Server:
         p.announced = True
         msg = p.add_msg()
         for o in self.in_room(p.room, exclude=p):
-            if o.room_synced:           # не синхронизированные увидят его в sync_room
+            if o.room_synced:           # unsynced players will see it in sync_room
                 o.send(msg)
 
     def sync_room(self, p):
         if p.logged_in and not p.room_synced and self.players.get(p.id) is p and not p.writer.is_closing():
             self.show_room_to(p)
 
-    # --- соединение
+    # --- connection
     async def handle(self, reader, writer):
         p = Player(self, reader, writer)
         log.info("connect %s", p.peer)
@@ -431,7 +431,7 @@ class Server:
             self.broadcast_room(p.room, Writer(S_PLAYER_DEL).short(p.id))
             self.broadcast_all(Writer(S_LOG).string(f"{p.nick} left the server."))
 
-    # --- разбор
+    # --- dispatch
     def dispatch(self, p, r):
         t = r.byte()
         if not p.logged_in:
@@ -439,7 +439,7 @@ class Server:
                 self.on_login(p, r)
             return
         if not p.room_synced and t != C_ROOM:
-            self.sync_room(p)           # клиент уже в городе и что-то шлёт
+            self.sync_room(p)           # the client is already in town and sending
         h = self.HANDLERS.get(t)
         if h:
             h(self, p, r)
@@ -452,7 +452,7 @@ class Server:
         sprite = r.short()
         nick = r.string().strip()
         pw = r.string()
-        mode = r.short()               # 1 = вход, 2 = регистрация
+        mode = r.short()               # 1 = log in, 2 = register
         sleeve = r.short()
         search = r.string() if r.left() >= 2 else ""
 
@@ -472,7 +472,7 @@ class Server:
             if err:
                 p.send(Writer(S_ERROR).short(err))
                 return
-        # тот же ник уже в игре -> выкидываем старое соединение
+        # the same nick is already online -> drop the old connection
         for o in self.online():
             if o.nick.lower() == nick.lower():
                 o.send(Writer(S_ERROR).short(0))
@@ -486,19 +486,19 @@ class Server:
         log.info("login %s id=%d client=%d sprite=%d", nick, p.id, version, sprite)
 
         p.send(Writer(S_LOGIN_OK).short(p.id))
-        # Клиент разбирает ОДНО сообщение за кадр (60/с). 1500 сообщений 116 разом
-        # дают ~25 с очереди, за которой застревают игроки, чат и вызовы.
-        # Поэтому протекторы капают в фоне, порциями меньше пропускной способности.
+        # The client handles ONE message per frame (60/s). 1500 messages of type 116 at once
+        # make a ~25 s queue that stalls players, chat and challenges.
+        # So sleeves trickle in the background, in batches below the client's throughput.
         p.sleeve_task = asyncio.create_task(self.drip_sleeves(p))
-        # Клиент после 100 делает room_goto из экрана логина в город. Игроки (101),
-        # пришедшие до этого, создаются в старой комнате и пропадают, а вызовы (107)
-        # от «невидимого» игрока клиент не показывает. Поэтому список локации шлём
-        # позже: по таймеру или по первому сообщению клиента из города.
+        # After 100 the client does room_goto from the login screen to town. Players (101)
+        # that arrive before that are created in the old room and vanish, and challenges (107)
+        # from an "invisible" player are not shown. So the location list is sent
+        # later: on a timer or on the client's first message from town.
         p.room_synced = False
         asyncio.get_running_loop().call_later(self.cfg.sync_delay, self.sync_room, p)
-        # Клиент ставит себя в случайную точку города и шлёт её (200) через ~15 кадров.
-        # Показываем новичка остальным, только когда она известна, иначе его копия
-        # появляется в точке по умолчанию и «идёт» к настоящей.
+        # The client puts itself at a random spot in town and sends it (200) after ~15 frames.
+        # The newcomer is shown to others only once it is known, otherwise their copy
+        # appears at the default spot and "walks" to the real one.
         p.announced = False
         asyncio.get_running_loop().call_later(3.0, self.announce, p)
         if self.cfg.motd:
@@ -507,10 +507,10 @@ class Server:
 
     def on_move(self, p, r):
         if r.left() < 4:
-            return                      # старый CreateGame без полей
+            return                      # old CreateGame without fields
         p.x, p.y = r.short(), r.short()
         if not p.announced:
-            self.announce(p)            # первая координата после входа
+            self.announce(p)            # first position after login
             return
         self.broadcast_room(p.room, Writer(S_PLAYER_MOVE).short(p.id).short(p.x).short(p.y), exclude=p)
 
@@ -522,27 +522,27 @@ class Server:
             p.room = room
             p.x, p.y = x, y
             for o in self.in_room(p.room, exclude=p):
-                if o.room_synced:       # остальные получат его в своей синхронизации
+                if o.room_synced:       # the others get it in their own sync
                     o.send(p.add_msg())
         else:
             p.x, p.y = x, y
             self.broadcast_room(p.room, Writer(S_PLAYER_MOVE).short(p.id).short(x).short(y), exclude=p)
-        self.show_room_to(p)            # клиент удаляет всех при смене локации
+        self.show_room_to(p)            # the client removes everyone on a location change
 
     def on_chat(self, p, r):
         text = r.string()[:300]
-        if p.match:                     # чат стола (ChatBox рисует 104) -> соперник и зрители
+        if p.match:                     # table chat (ChatBox draws 104) -> opponent and spectators
             m = p.match
             for o in (p, m.other(p), *m.watchers):
                 o.send(Writer(S_CHAT).string(text))
             return
-        # чат лобби: ChatBosSer рисует global.ServChat, его заполняет 108
+        # lobby chat: ChatBosSer draws global.ServChat, which 108 fills
         log.info("chat %s", text)
         self.broadcast_all(Writer(S_LOG).string(text))
 
     def on_challenge(self, p, r):
         if r.left() < 4:
-            return                      # старый список игр
+            return                      # old game list
         target, textver = r.short(), r.short()
         p.text_version = textver
         t = self.players.get(target)
@@ -614,7 +614,7 @@ class Server:
             w.watching = None
 
     async def _repopulate(self, p):
-        await asyncio.sleep(0.4)        # даём клиенту сменить комнату
+        await asyncio.sleep(0.4)        # let the client switch rooms
         if p.logged_in:
             self.show_room_to(p)
             self.broadcast_room(p.room, p.add_msg(), exclude=p)
@@ -626,7 +626,7 @@ class Server:
             p.watching.watchers.discard(p)
             p.watching = None
         self.set_status(p, ST_LOBBY)
-        # клиент возвращается в локацию и пересоздаёт всех заново
+        # the client returns to the location and recreates everyone
         self.broadcast_room(p.room, Writer(S_PLAYER_DEL).short(p.id), exclude=p)
         asyncio.get_running_loop().create_task(self._repopulate(p))
 
@@ -674,14 +674,14 @@ class Server:
 
 
 def local_addresses():
-    """IPv4-адреса этого компьютера с подписями, для подсказки хосту."""
+    """This computer's IPv4 addresses with labels, as a hint for the host."""
     ips = set()
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ips.add(info[4][0])
     except OSError:
         pass
-    try:  # адрес, через который идёт интернет (пакет никуда не отправляется)
+    try:  # the address internet traffic goes through (no packet is actually sent)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("192.0.2.1", 9))
             ips.add(s.getsockname()[0])
@@ -713,13 +713,13 @@ def local_addresses():
     return [(ip, text) for _, text, ip in sorted(out)]
 
 
-# --- WebSocket-вход (для хостингов, где наружу открыт только HTTP: Render и т.п.)
-# Игровой поток идёт бинарными сообщениями как есть; текстовые сообщения - keepalive от DLL.
+# --- WebSocket entry (for hosts that only let HTTP in: Render etc.)
+# The game stream goes as binary messages unchanged; text messages are keepalives from the DLL.
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 class WsWriter:
-    """Похож на asyncio.StreamWriter: write() шлёт бинарный кадр WebSocket."""
+    """Like asyncio.StreamWriter: write() sends a binary WebSocket frame."""
 
     def __init__(self, writer, peer):
         self.w = writer
@@ -822,7 +822,7 @@ async def ws_handle(srv, reader, writer):
                     writer.write(ws_frame(0xA, data))
                 elif op == 0x8:
                     break
-                # 0x1 (текст) = keepalive, 0xA = pong - игнорируем
+                # 0x1 (text) = keepalive, 0xA = pong - ignored
         except (asyncio.IncompleteReadError, ConnectionError, OSError):
             pass
         finally:

@@ -1,4 +1,4 @@
-"""Генерирует proxy-стабы и .def для wsock32.dll (порядковые номера как у системной)."""
+"""Generates the proxy stubs and the .def for wsock32.dll (same ordinals as the system DLL)."""
 rows = [l.split() for l in open("exports.txt") if l.strip()]
 OWN = {"connect"}
 with open("stubs.S", "w") as s, open("wsock32.def", "w") as d, open("names.h", "w") as h:

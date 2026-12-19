@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 """
-Патчер Vanguard.exe (Cardfight!! Area, GameMaker 8.1): меняет зашитый адрес
-лобби 78.107.248.143 на адрес нашего сервера, чтобы игрокам не нужны были
-VPN и перенаправления.
+Patcher for Vanguard.exe (Cardfight!! Area, GameMaker 8.1): replaces the hardcoded
+lobby address 78.107.248.143 with our server's address, so players would need no
+VPN or redirection.
 
-Как устроено (по исходникам OpenGMK gm8exe, gamedata/gm81.rs):
-  * данные игры лежат в exe и зашифрованы XOR-потоком; маска зависит только
-    от позиции, поэтому патч = старые_байты ^ старый_текст ^ новый_текст;
-  * код GML хранится текстом внутри zlib-блоков (u32 длина + zlib);
-  * блок с адресом распаковываем, меняем строку, сжимаем обратно в ТУ ЖЕ длину
-    (если вышло короче, добиваем нулями: zlib останавливается на конце потока).
+How it works (from the OpenGMK gm8exe sources, gamedata/gm81.rs):
+  * game data lives in the exe, encrypted with an XOR stream; the mask depends only
+    on the position, so patch = old_bytes ^ old_text ^ new_text;
+  * GML code is stored as text inside zlib blocks (u32 length + zlib);
+  * the block with the address is inflated, the string replaced and deflated back to THE SAME
+    length (if shorter, padded with zeros: zlib stops at the end of the stream).
 
-Пример:
+Example:
     python patch_client.py Vanguard.exe Vanguard_patched.exe --host 1.2.3.4
-Оригинал не меняется. Повторный патч уже пропатченного exe: --old-host 1.2.3.4
+The original is not changed. Re-patching an already patched exe: --old-host 1.2.3.4
 
-ВНИМАНИЕ (проверено 2026-12-18): рантайм Vanguard.exe 4.25.3 проверяет целостность
-игровых данных: ЛЮБОЕ изменение внутри них (даже в комментарии GML) -> игра молча
-закрывается за <1 с. Патчер корректен (GM8Decompiler читает результат, конвейер без
-изменений даёт байт-в-байт оригинал), но для этого клиента не годится. Оставлен как
-инструмент исследования; рабочий путь — перенаправление соединения снаружи exe.
+WARNING (checked 2026-12-18): the Vanguard.exe 4.25.3 runtime checks the integrity
+of the game data: ANY change inside it (even in a GML comment) -> the game silently
+quits in <1 s. The patcher is correct (GM8Decompiler reads the result, the pipeline with no
+change gives the original byte for byte), but it is useless for this client. Kept as a
+research tool; the working approach is redirecting the connection outside the exe.
 """
 import argparse
 import hashlib
@@ -34,7 +34,7 @@ GM81_MAGIC = 0xF7140067
 
 
 def seek_value(data, pos, value):
-    """Ищет магию GM8.1, размазанную по двум dword (как seek_value в gm81.rs)."""
+    """Finds the GM8.1 magic spread over two dwords (like seek_value in gm81.rs)."""
     end = len(data) - 8
     while pos < end:
         d1, d2 = struct.unpack_from("<II", data, pos)
@@ -45,15 +45,15 @@ def seek_value(data, pos, value):
 
 
 def xor_stream(data):
-    """Возвращает (начало шифрования, функция-генератор масок)."""
+    """Returns (encryption start, mask generator function)."""
     if data[LOAD_SEQ_POS:LOAD_SEQ_POS + 8] != LOAD_SEQ:
-        raise ValueError("не похоже на стандартный exe GameMaker 8.1")
+        raise ValueError("does not look like a standard GameMaker 8.1 exe")
     header_start = struct.unpack_from("<I", data, LOAD_SEQ_POS + 8)[0]
     pos = seek_value(data, header_start, GM81_MAGIC)
     key_num, seed1 = struct.unpack_from("<II", data, pos)
     key = f"_MJD{key_num}#RWK".encode("ascii")
     key_utf16 = b"".join(bytes([c, 0]) for c in key)
-    seed2 = zlib.crc32(key_utf16) ^ 0xFFFFFFFF     # CRC YoYo = crc32 без финального XOR
+    seed2 = zlib.crc32(key_utf16) ^ 0xFFFFFFFF     # YoYo CRC = crc32 without the final XOR
     start = pos + 8 + (seed2 & 0xFF) + 10
     return start, seed1, seed2
 
@@ -78,12 +78,12 @@ def decrypt(data):
 
 
 def asset_section(plain, start):
-    """Находит второй слой (GM8.0 swap table) после settings и D3DX8.dll."""
-    q = start - 74                      # позиция сразу за магией (start = q + 8 + 64 + 10)
+    """Finds the second layer (GM8.0 swap table) after settings and D3DX8.dll."""
+    q = start - 74                      # position right after the magic (start = q + 8 + 64 + 10)
     p = q + 20
     p += 4 + struct.unpack_from("<I", plain, p)[0]          # settings
-    p += 4 + struct.unpack_from("<I", plain, p)[0]          # имя dll
-    p += 4 + struct.unpack_from("<I", plain, p)[0]          # сама dll
+    p += 4 + struct.unpack_from("<I", plain, p)[0]          # dll name
+    p += 4 + struct.unpack_from("<I", plain, p)[0]          # the dll itself
     g1, g2 = struct.unpack_from("<II", plain, p)
     p += 8 + g1 * 4
     table = bytes(plain[p:p + 256])
@@ -97,7 +97,7 @@ def swap_decrypt(buf, table):
     for i, v in enumerate(table):
         rev[v] = i
     n = len(buf)
-    for i in range(n, 1, -1):           # i = pos+2 .. pos+len (относительно)
+    for i in range(n, 1, -1):           # i = pos+2 .. pos+len (relative)
         buf[i - 1] = (rev[buf[i - 1]] - (buf[i - 2] + (i - 1))) & 0xFF
     for i in range(n - 1, -1, -1):
         b = max(i - table[i & 0xFF], 0)
@@ -106,15 +106,15 @@ def swap_decrypt(buf, table):
 
 def swap_encrypt(buf, table):
     n = len(buf)
-    for i in range(n):                  # обратный порядок обменов
+    for i in range(n):                  # swaps in reverse order
         b = max(i - table[i & 0xFF], 0)
         buf[i], buf[b] = buf[b], buf[i]
-    for i in range(2, n + 1):           # прямой проход: E[i-1] из P[i-1] и уже готового E[i-2]
+    for i in range(2, n + 1):           # forward pass: E[i-1] from P[i-1] and the already known E[i-2]
         buf[i - 1] = table[(buf[i - 1] + buf[i - 2] + (i - 1)) & 0xFF]
 
 
 def find_blocks(plain, needle):
-    """Все zlib-блоки (позиция данных, длина, текст), чей текст содержит needle."""
+    """All zlib blocks (data position, length, text) whose text contains needle."""
     import re
     hits = []
     for mo in re.finditer(rb"\x78[\x01\x5e\x9c\xda]", plain):
@@ -134,8 +134,8 @@ def find_blocks(plain, needle):
 
 
 def compress_exact(variants, ln):
-    """Подбирает вариант текста и параметры zlib, дающие РОВНО ln байт.
-    Добивать нулями нельзя: строгие распаковщики считают хвост порчей."""
+    """Finds a text variant and zlib settings that give EXACTLY ln bytes.
+    Zero padding is not allowed: strict inflaters treat the tail as corruption."""
     import itertools
     for raw in variants:
         for level, mem, strat in itertools.product(range(9, 0, -1), range(9, 0, -1),
@@ -145,15 +145,15 @@ def compress_exact(variants, ln):
             comp = c.compress(raw) + c.flush()
             if len(comp) == ln:
                 return comp
-    raise ValueError("не удалось подобрать сжатие точной длины")
+    raise ValueError("could not find a compression of the exact length")
 
 
 def replace_variants(raw, old, new):
-    """Меняет 'old' на 'new' с сохранением длины текста (префиксы длин строк в
-    ресурсе не трогаем): недостающее добиваем пробелами/табами ВНЕ кавычек."""
+    """Replaces 'old' with 'new' keeping the text length (string length prefixes in
+    the resource are untouched): the difference is padded with spaces/tabs OUTSIDE quotes."""
     pad = len(old) - len(new)
     if pad < 0:
-        raise ValueError(f"новый адрес длиннее {len(old)} символов")
+        raise ValueError(f"the new address is longer than {len(old)} characters")
     q_old, q_new = b"'" + old + b"'", b"'" + new + b"'"
     for chars in (b" ", b"\t", b" \t"):
         for split in range(pad + 1):
@@ -173,18 +173,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("src")
     ap.add_argument("dst")
-    ap.add_argument("--host", required=True, help="новый адрес лобби (IPv4 или имя)")
+    ap.add_argument("--host", required=True, help="new lobby address (IPv4 or name)")
     ap.add_argument("--old-host", default=OLD_HOST)
     a = ap.parse_args()
     if len(a.host) > len(a.old_host) or "'" in a.host:
-        sys.exit("плохой адрес")
+        sys.exit("bad address")
 
     data = open(a.src, "rb").read()
     plain, start, m, apos, alen, table, assets = unpack_assets(data)
     old, new = a.old_host.encode(), a.host.encode()
     hits = find_blocks(assets, b"'" + old + b"'")
     if not hits:
-        sys.exit(f"адрес {a.old_host} не найден (exe уже пропатчен на другой адрес?)")
+        sys.exit(f"address {a.old_host} not found (exe already patched to another address?)")
     for pos, ln, raw in hits:
         comp = compress_exact(replace_variants(raw, old, new), ln)
         new_raw = zlib.decompress(comp)
@@ -199,10 +199,10 @@ def main():
     body = int.from_bytes(plain[start:start + n * 4], "little") ^ int.from_bytes(m, "little")
     out[start:start + n * 4] = body.to_bytes(n * 4, "little")
 
-    # самопроверка: полностью расшифровать результат и найти новый адрес
+    # self-check: fully decrypt the result and find the new address
     *_, check = unpack_assets(bytes(out))
-    assert find_blocks(check, b"'" + new + b"'"), "самопроверка не прошла"
-    assert not find_blocks(check, b"'" + old + b"'"), "старый адрес остался"
+    assert find_blocks(check, b"'" + new + b"'"), "self-check failed"
+    assert not find_blocks(check, b"'" + old + b"'"), "the old address is still there"
     open(a.dst, "wb").write(out)
     print("written", a.dst, "sha256", hashlib.sha256(out).hexdigest()[:16])
 

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-Ловит бесплатную (Always Free) VM.Standard.A1.Flex в домашнем регионе Oracle Cloud.
+Grabs a free (Always Free) VM.Standard.A1.Flex in the Oracle Cloud home region.
 
-  1. Один раз создаёт сеть: VCN, Internet Gateway, маршрут, правила 22/14800, публичную подсеть.
-  2. В цикле пробует запустить инстанс во всех зонах (AD) по очереди, пока не получится.
-  3. Перед каждой попыткой проверяет, что cfa-server ещё не существует, — дубликатов не будет.
+  1. Creates the network once: VCN, Internet Gateway, route, rules 22/14800, public subnet.
+  2. Loops over all availability domains (AD), trying to launch the instance until it works.
+  3. Before each try checks that cfa-server does not exist yet, so there are no duplicates.
 
-Только Always Free: 1 OCPU / 6 ГБ A1, загрузочный диск по умолчанию (~47 ГБ из бесплатных 200).
+Always Free only: 1 OCPU / 6 GB A1, default boot disk (~47 GB of the free 200).
 
-    python oci_grab_a1.py               # сеть + бесконечный автоповтор
-    python oci_grab_a1.py --setup-only  # только сеть
-    python oci_grab_a1.py --once        # одна попытка по всем AD
+    python oci_grab_a1.py               # network + endless retry
+    python oci_grab_a1.py --setup-only  # network only
+    python oci_grab_a1.py --once        # one round over all ADs
 
-Конфиг: ~/.oci/config (профиль DEFAULT).
+Config: ~/.oci/config (DEFAULT profile).
 """
 import argparse
 import datetime
@@ -158,7 +158,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--setup-only", action="store_true")
     ap.add_argument("--once", action="store_true")
-    ap.add_argument("--interval", type=int, default=90, help="секунд между кругами")
+    ap.add_argument("--interval", type=int, default=90, help="seconds between rounds")
     args = ap.parse_args()
 
     config = oci.config.from_file()

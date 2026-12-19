@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сквозной тест cfa_server.py: два фейковых клиента говорят по протоколу 39dll."""
+"""End-to-end test of cfa_server.py: two fake clients speak the 39dll protocol."""
 import asyncio
 import os
 import struct
@@ -29,7 +29,7 @@ WS_PORT = 14898
 
 
 class _WsOut:
-    """Клиентская сторона WebSocket: маскированные бинарные кадры."""
+    """Client side of WebSocket: masked binary frames."""
     def __init__(self, w):
         self.w = w
 
@@ -68,8 +68,8 @@ async def ws_connect(host, port):
         game.feed_eof()
     asyncio.get_running_loop().create_task(pump())
     out = _WsOut(w)
-    out.write(b"")  # пустой бинарный кадр не должен ломать сервер
-    w.write(bytes([0x81, 0x80 | 2]) + b"\0\0\0\0" + b"ka")  # текстовый keepalive
+    out.write(b"")  # an empty binary frame must not break the server
+    w.write(bytes([0x81, 0x80 | 2]) + b"\0\0\0\0" + b"ka")  # text keepalive
     return game, out
 
 
@@ -121,7 +121,7 @@ async def run():
     ida = short(await a.wait(100), 0)
     print("A registered, id", ida)
 
-    # неверный пароль
+    # wrong password
     b2 = Client("B2")
     await b2.connect()
     b2.login("Alice", "wrong", 1)
@@ -133,29 +133,29 @@ async def run():
     idb = short(await b.wait(100), 0)
     print("B registered, id", idb)
 
-    # клиент шлёт свою случайную точку спавна первым 200 -> только тогда его показывают
+    # the client sends its random spawn point as the first 200 -> only then it is shown
     a.send(frame(200, ("s", 300), ("s", 150)))
     b.send(frame(200, ("s", 512), ("s", 200)))
     await b.wait(101, lambda m: short(m, 0) == ida and short(m, 1) == 300 and short(m, 2) == 150)
     await a.wait(101, lambda m: short(m, 0) == idb and short(m, 1) == 512 and short(m, 2) == 200)
-    await asyncio.sleep(2)              # таймер sync/announce не должен дублировать
+    await asyncio.sleep(2)              # the sync/announce timer must not duplicate
     assert not [m for m in b.msgs if m[0] == 101 and short(m, 0) == ida], "B got A twice"
     assert not [m for m in a.msgs if m[0] == 101 and short(m, 0) == idb], "A got B twice"
     print("both see each other at real spawn points, once (101)")
 
-    # движение
+    # movement
     a.send(frame(200, ("s", 500), ("s", 300)))
     m = await b.wait(103)
     assert (short(m, 0), short(m, 1), short(m, 2)) == (ida, 500, 300)
     print("movement relayed (103)")
 
-    # чат
-    a.send(frame(207, ("str", "Alice: привет")))
-    await b.wait(108, lambda m: "привет" in m[3:].decode("cp1251"))
-    await a.wait(108, lambda m: "привет" in m[3:].decode("cp1251"))
+    # chat
+    a.send(frame(207, ("str", "Alice: hello")))
+    await b.wait(108, lambda m: "hello" in m[3:].decode("cp1251"))
+    await a.wait(108, lambda m: "hello" in m[3:].decode("cp1251"))
     print("lobby chat relayed to everyone (108)")
 
-    # вызов и принятие
+    # challenge and accept
     a.send(frame(201, ("s", idb), ("s", 928)))
     m = await b.wait(107)
     assert short(m, 0) == ida
@@ -164,14 +164,14 @@ async def run():
     assert (short(ma, 0), short(ma, 1)) == (9, 7) and (short(mb, 0), short(mb, 1)) == (7, 9)
     print("match started (102), sleeves swapped correctly")
 
-    # ход пересылается сопернику
+    # a move is relayed to the opponent
     move = frame(1, ("s", 3), ("s", 10), ("s", 8), ("s", 0), ("s", 2), ("s", 0))
     a.send(move)
     m = await b.wait(1)
     assert m == move[2:]
     print("game move relayed (1)")
 
-    # зритель
+    # spectator
     c = Client("C")
     await c.connect()
     c.login("Carol", "pw3", 2)
@@ -182,13 +182,13 @@ async def run():
     assert short(m, 0) == 1 and m[3:] == move[3:]
     print("spectator got history (16)")
 
-    # выход из партии
+    # leaving the match
     a.send(frame(206))
     await b.wait(15)
     await c.wait(15)
     print("opponent and spectator notified on leave (15)")
 
-    # смена локации
+    # location change
     b.send(frame(206))
     await asyncio.sleep(0.6)
     a.msgs.clear()
@@ -196,7 +196,7 @@ async def run():
     await a.wait(106, lambda m: short(m, 0) == idb)
     print("room change hides player (106)")
 
-    # дисконнект
+    # disconnect
     c.w.close()
     await a.wait(108)
     print("ALL OK")
