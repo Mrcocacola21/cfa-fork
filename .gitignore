@@ -20,3 +20,6 @@ tools/*.log
 dist/
 server/*.log
 server/accounts*.json
+
+# client code exported locally with tools/gm81_export.py (CFA Team code, not published)
+client/

@@ -7,9 +7,8 @@ client — with chibis, locations, chat, challenges and fights.
 
 > The client and card texts are CFA Team's work; the cards and art belong to
 > Bushiroad. This repository ships no game executable, no cards and no images:
-> only our server, a small DLL to pick a server, and tools. `client/` holds code
-> exported from the client for protocol research only. The game itself comes
-> from the official site.
+> only our server, a small DLL to pick a server, and tools. The game itself
+> comes from the official site.
 
 Downloads: [Releases](../../releases) — `CFA-player.zip` for players,
 `CFA-server.zip` for hosts.
@@ -126,7 +125,6 @@ from the official site and keeps your old exe as `Vanguard_backup.exe`
 | `render.yaml` | Render Blueprint (free web service, Frankfurt) |
 | `packaging/` | guides that go into the packs |
 | `tools/` | `make_dist.py` (build packs), `get_client.py` (client download bypassing DNS), `gm81_export.py` (export client code), `patch_client.py` (does not work because of the integrity check — kept as a note), `oci_grab_a1.py` (grab a free Oracle Cloud VM) |
-| `client/` | client 4.25.3 code exported from `Vanguard.exe`, for protocol research |
 | `docs/` | architecture notes and plan |
 
 ## For developers
@@ -143,9 +141,11 @@ python tools/make_dist.py           # dist/CFA-player.zip, dist/CFA-server.zip
 Run against Postgres locally: `pip install "psycopg[binary]"`, then
 `DATABASE_URL=postgresql://… python server/cfa_server.py`.
 
-Update `client/` from a new exe: `gm8decompiler.exe Vanguard.exe -o Vanguard.gm81`
+To study the client protocol, export the client's code locally (it is CFA Team's
+code, so it is not in this repository; `client/` is git-ignored):
+`gm8decompiler.exe Vanguard.exe -o Vanguard.gm81`
 ([OpenGMK GM8Decompiler](https://github.com/OpenGMK/GM8Decompiler)), then
-`python tools/gm81_export.py Vanguard.gm81 client` and `git diff client/`.
+`python tools/gm81_export.py Vanguard.gm81 client`.
 
 Binaries (`*.dll`, `*.exe`, `*.zip`) are not committed — packs are built with
 `make_dist.py` and published as GitHub Releases.
