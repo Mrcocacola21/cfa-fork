@@ -26,7 +26,7 @@ import urllib.request
 
 HOST = "www.cardfight.ru"     # cardfight.ru answers 301 here
 URL = "https://www.cardfight.ru/Areaup/Vanguard_v%d.exe"
-TESTED = 467          # client 4.25.3: server + wsock32.dll verified with it
+TESTED = 468          # client 4.26: server + wsock32.dll verified with it
 UA = {"User-Agent": "Wget/1.21.4"}   # like the built-in updater; the site blocks the Python UA
 
 

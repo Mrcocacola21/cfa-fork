@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-A community lobby server for Cardfight!! Area (client 4.25.x).
+A community lobby server for Cardfight!! Area (client 4.25-4.26).
 
 Protocol recovered from the decompiled client (39dll, TCP):
   frame  = uint16 LE length + body

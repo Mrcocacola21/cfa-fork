@@ -1,6 +1,6 @@
 # CFA lobby server
 
-A community lobby server for Cardfight!! Area 4.25.x: login and registration, locations with chibis, chat, challenges, move relay, spectating other games.
+A community lobby server for Cardfight!! Area 4.25–4.26: login and registration, locations with chibis, chat, challenges, move relay, spectating other games.
 
 ## Running
 Windows: double-click `start_server.bat`. Otherwise:

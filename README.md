@@ -18,7 +18,7 @@ Downloads: [Releases](../../releases) — `CFA-player.zip` for players,
 ## Quick start
 
 ### I want to play
-1. Get the Cardfight!! Area 4.25 client (`Vanguard.exe`) from CFA Team's site.
+1. Get the Cardfight!! Area 4.26 client (`Vanguard.exe`) from CFA Team's site.
    `cardfight.ru` does not open? See [Getting the client](#getting-the-client).
 2. From **CFA-player.zip** put `wsock32.dll` next to `Vanguard.exe`
    (v1.1 or newer is needed for Render servers, v1.2 for surviving connection drops).
@@ -107,7 +107,7 @@ new DLL waits ~6 s at login to find out it has to use the plain connection.
 ## Getting the client
 Use the **official, unmodified** `Vanguard.exe` from CFA Team — this project
 does not patch the exe (it has an integrity check), the server picker is a
-separate DLL. Tested with **4.25.3 (v467)**.
+separate DLL. Tested with **4.26 (v468)**; both players in a fight should run the same version.
 
 If `cardfight.ru` does not open for you (often it is just your DNS), get it
 with our script, which resolves the site via DNS-over-HTTPS:

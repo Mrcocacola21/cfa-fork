@@ -48,8 +48,8 @@ IF IT DOES NOT CONNECT
     the host.
 
 GETTING THE CLIENT
-  Use the official, unmodified Vanguard.exe from CFA Team (tested: 4.25.3,
-  v467). If cardfight.ru does not open for you (often it is just your DNS),
+  Use the official, unmodified Vanguard.exe from CFA Team (tested: 4.26,
+  v468). If cardfight.ru does not open for you (often it is just your DNS),
   get it with the script from this pack (needs Python 3):
       python get_client.py --install "C:\path\to\game"
   It downloads the tested version from the official site and keeps the old
