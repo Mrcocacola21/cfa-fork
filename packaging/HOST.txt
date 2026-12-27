@@ -35,7 +35,8 @@ HOW FRIENDS REACH YOU (pick one)
 
 PLAYERS
   Each player needs wsock32.dll from the player pack next to Vanguard.exe,
-  plus your address.
+  plus your address. CFA-Launcher.exe from the same pack keeps their client up to
+  date if cardfight.ru does not open for them.
 
 OPTIONS (optional)
   python cfa_server.py --help

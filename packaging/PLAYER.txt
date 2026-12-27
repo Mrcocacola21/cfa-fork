@@ -6,11 +6,13 @@ countries (for example Ukraine). This pack lets you join the full lobby
 (chibis, locations, chat, fights) on any server that another player hosts.
 
 INSTALL (once)
-  Copy wsock32.dll into the game folder, next to Vanguard.exe. That's it.
+  Copy wsock32.dll and CFA-Launcher.exe into the game folder, next to
+  Vanguard.exe. That's it.
   Nothing is installed, no admin rights needed.
 
 HOW TO JOIN
-  1. Start Vanguard.exe and click Connect.
+  1. Start CFA-Launcher.exe (it updates the client and opens the game) or
+     Vanguard.exe, and click Connect.
   2. In the "Enter IP-address" box DELETE the old address and type the
      server address you got from the host, for example:
         26.10.20.30          (Radmin VPN)

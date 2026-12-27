@@ -5,12 +5,15 @@ be reached from some countries, Ukraine among them. This project lets **anyone
 host their own lobby server**, and players join it from the normal, unmodified
 client — with chibis, locations, chat, challenges and fights. A short internet
 drop no longer kicks you: the game waits, reconnects and catches up on
-everything the opponent did meanwhile.
+everything the opponent did meanwhile. A small launcher also keeps the client
+up to date where `cardfight.ru` does not open.
 
 > The client and card texts are CFA Team's work; the cards and art belong to
-> Bushiroad. This repository ships no game executable, no cards and no images:
-> only our server, a small DLL to pick a server, and tools. The game itself
-> comes from the official site.
+> Bushiroad. The source tree has no game executable, cards or images: only our
+> server, a small DLL to pick a server, a launcher and tools. The
+> [client-mirror](../../releases/tag/client-mirror) release holds unmodified
+> copies of the official `Vanguard.exe` and `Autoupdater.exe`, a fallback for
+> when the official site cannot be reached.
 
 Downloads: [Releases](../../releases) — `CFA-player.zip` for players,
 `CFA-server.zip` for hosts.
@@ -20,9 +23,13 @@ Downloads: [Releases](../../releases) — `CFA-player.zip` for players,
 ### I want to play
 1. Get the Cardfight!! Area 4.26 client (`Vanguard.exe`) from CFA Team's site.
    `cardfight.ru` does not open? See [Getting the client](#getting-the-client).
-2. From **CFA-player.zip** put `wsock32.dll` next to `Vanguard.exe`
-   (v1.1 or newer is needed for Render servers, v1.2 for surviving connection drops).
-3. Connect → in the IP box **delete** the old address and type the server
+2. From **CFA-player.zip** put `wsock32.dll` and `CFA-Launcher.exe` next to
+   `Vanguard.exe` (the DLL from v1.1 or newer is needed for Render servers, v1.2
+   for surviving connection drops).
+3. Start the game with `CFA-Launcher.exe`: it installs client updates, then opens
+   the game. It is optional if the game updates fine without it. The exe is not
+   signed, so Windows may warn the first time: *More info → Run anyway*.
+4. Connect → in the IP box **delete** the old address and type the server
    address from the host → port `14800` → nickname, character, Log in.
    Addresses look like:
    ```
@@ -36,7 +43,7 @@ Downloads: [Releases](../../releases) — `CFA-player.zip` for players,
 The last server is remembered: leave `78.107.248.143` in the box next time and
 the game goes to the same server. To undo everything, delete `wsock32.dll` and
 `cfa_server.ini` from the game folder — the game goes back to the official
-server. Details: [packaging/PLAYER.txt](packaging/PLAYER.txt).
+server. The launcher can be deleted too. Details: [packaging/PLAYER.txt](packaging/PLAYER.txt).
 
 ### I want to host a server
 Two ways:
@@ -109,11 +116,23 @@ Use the **official, unmodified** `Vanguard.exe` from CFA Team — this project
 does not patch the exe (it has an integrity check), the server picker is a
 separate DLL. Tested with **4.26 (v468)**; both players in a fight should run the same version.
 
-If `cardfight.ru` does not open for you (often it is just your DNS), use
-**`CFA-Launcher.exe`** from the player pack: put it next to `Vanguard.exe` and
-start the game with it. It installs new clients by itself, resolving the site
-via DNS-over-HTTPS. Details: [launcher/README.md](launcher/README.md).
+### Updates: CFA-Launcher
+The game's own updater downloads new clients only from `cardfight.ru`, and many
+routers and ISPs do not resolve that name. **`CFA-Launcher.exe`**, started
+instead of `Vanguard.exe`, takes care of it:
 
+- finds the site via DNS-over-HTTPS, so no DNS change, VPN or admin rights;
+- if the site still fails, uses the
+  [client-mirror](../../releases/tag/client-mirror) release, which a GitHub
+  Action fills once a day;
+- keeps the old client as `Vanguard_backup.exe`; a failed update leaves the
+  installed one untouched;
+- always installs the newest client, even one not yet tested with our server.
+
+It updates an existing game folder, it does not install the game from scratch.
+Details: [launcher/README.md](launcher/README.md).
+
+### Only the tested version
 To get only the tested version, there is a script (Python 3.8+):
 ```
 python tools/get_client.py --install "C:\path\to\your\game"
@@ -151,6 +170,8 @@ from the official site and keeps your old exe as `Vanguard_backup.exe`
 |---|---|
 | `server/` | the server, `start_server.bat`, end-to-end protocol and reconnect tests |
 | `redirector/` | `wsock32.dll` sources (C, 32-bit mingw) |
+| `launcher/` | `CFA-Launcher.exe` sources (C#, built with the compiler in Windows) |
+| `.github/workflows/` | `mirror-client.yml`: daily copy of new client files to the mirror |
 | `render.yaml` | Render Blueprint (free web service, Frankfurt) |
 | `packaging/` | guides that go into the packs |
 | `tools/` | `make_dist.py` (build packs), `get_client.py` (client download bypassing DNS), `gm81_export.py` (export client code), `patch_client.py` (does not work because of the integrity check — kept as a note), `oci_grab_a1.py` (grab a free Oracle Cloud VM) |
@@ -164,6 +185,9 @@ python server/test_server.py --ws   # same over WebSocket
 # wsock32.dll (MSYS2: pacman -S mingw-w64-i686-gcc)
 cd redirector && python gen.py
 gcc -O2 -s -shared -Wall -o wsock32.dll redirect.c stubs.S wsock32.def -lws2_32 -lwinhttp -static-libgcc -Wl,--enable-stdcall-fixup
+
+# CFA-Launcher.exe (Windows, nothing to install)
+launcher\build.bat
 
 python tools/make_dist.py           # dist/CFA-player.zip, dist/CFA-server.zip
 ```
