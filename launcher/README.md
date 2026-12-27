@@ -32,10 +32,13 @@ server and `wsock32.dll` have not been tested with it yet.
 ## Mirror
 Release `client-mirror` of this repository, assets named as on the official site
 (`Vanguard_v468.exe`, `Autoupdater_v3.exe`). It is used only when the official
-site fails, and every new version has to be uploaded:
+site fails. The `Mirror client` GitHub Action checks for new files once a day
+and uploads them; to do it right away:
 ```
-gh release upload client-mirror Vanguard_v469.exe
+gh workflow run mirror-client.yml
 ```
+GitHub turns scheduled workflows off after 60 days without commits in a public
+repository; enable it again on the Actions tab.
 
 ## Build and test
 `build.bat` uses the C# compiler that ships with Windows.

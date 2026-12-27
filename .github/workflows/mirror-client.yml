@@ -1,0 +1,76 @@
+# Copies new official client files to the client-mirror release, which
+# CFA-Launcher uses when cardfight.ru fails. See launcher/README.md.
+name: Mirror client
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Client version to mirror (empty = latest)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency: mirror-client
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WANTED: ${{ inputs.version }}
+    steps:
+      - name: Copy new files
+        run: |
+          set -euo pipefail
+          site=https://www.cardfight.ru/Areaup
+          tag=client-mirror
+          assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+
+          # 0 = the file is there, 1 = it is not (the site redirects to its home page)
+          exists() {
+            local code
+            code=$(curl -sI --retry 3 -m 60 -A CFA-Launcher/1.0 -o /dev/null -w '%{http_code}' "$1") || true
+            case "$code" in
+              200) return 0 ;;
+              301|302|404) return 1 ;;
+              *) echo "::error::$1 answered $code"; exit 1 ;;
+            esac
+          }
+
+          mirror() {  # url, minimum size
+            local name=${1##*/}
+            if grep -qxF "$name" <<<"$assets"; then echo "$name is already mirrored"; return; fi
+            curl -fsS --retry 3 -m 300 -A CFA-Launcher/1.0 -o "$name" "$1"
+            if [ "$(head -c 2 "$name")" != MZ ] || [ "$(stat -c %s "$name")" -lt "$2" ]; then
+              echo "::error::$name is not a valid program"; exit 1
+            fi
+            sha256sum "$name"
+            gh release upload "$tag" "$name"
+            echo "::notice::mirrored $name"
+          }
+
+          v=$WANTED
+          if [ -z "$v" ]; then
+            v=$(curl -fsS --retry 3 -m 60 https://raw.githubusercontent.com/uniquekid/cfa-texts/master/Version.ini |
+                tr -d '\r' | sed -n 's/^Client=\([0-9]*\)$/\1/p')
+          fi
+          [[ $v =~ ^[0-9]+$ ]] || { echo "::error::bad client version '$v'"; exit 1; }
+
+          if exists "$site/Vanguard_v$v.exe"; then
+            mirror "$site/Vanguard_v$v.exe" 10000000
+          else
+            echo "::warning::client v$v is announced but not on the site yet"
+          fi
+
+          u=$(sed -n 's/^Autoupdater_v\([0-9]*\)\.exe$/\1/p' <<<"$assets" | sort -n | tail -1)
+          u=$(( ${u:-2} + 1 ))
+          while exists "$site/Autoupdater/Autoupdater_v$u.exe"; do
+            mirror "$site/Autoupdater/Autoupdater_v$u.exe" 100000
+            u=$((u + 1))
+          done
