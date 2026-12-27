@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Builds the packs in dist/: CFA-player.zip (wsock32.dll + guide) and
+"""Builds the packs in dist/: CFA-player.zip (wsock32.dll + launcher + guide) and
 CFA-server.zip (server + start_server.bat + guides).
 
-Build wsock32.dll first: see redirector/README.md.
+Build wsock32.dll (redirector/README.md) and CFA-Launcher.exe (launcher/build.bat) first.
 """
 import os
 import sys
@@ -26,6 +26,7 @@ def pack(name, files):
 
 pack("CFA-player.zip", [
     ("redirector/wsock32.dll", "wsock32.dll"),
+    ("launcher/CFA-Launcher.exe", "CFA-Launcher.exe"),
     ("packaging/PLAYER.txt", "PLAYER.txt"),
     ("tools/get_client.py", "get_client.py"),
 ])
@@ -35,5 +36,6 @@ pack("CFA-server.zip", [
     ("packaging/HOST.txt", "CFA-server/HOST.txt"),
     ("packaging/PLAYER.txt", "CFA-server/PLAYER.txt"),
     ("redirector/wsock32.dll", "CFA-server/for players/wsock32.dll"),
+    ("launcher/CFA-Launcher.exe", "CFA-server/for players/CFA-Launcher.exe"),
     ("tools/get_client.py", "CFA-server/for players/get_client.py"),
 ])

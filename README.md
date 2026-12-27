@@ -109,8 +109,12 @@ Use the **official, unmodified** `Vanguard.exe` from CFA Team — this project
 does not patch the exe (it has an integrity check), the server picker is a
 separate DLL. Tested with **4.26 (v468)**; both players in a fight should run the same version.
 
-If `cardfight.ru` does not open for you (often it is just your DNS), get it
-with our script, which resolves the site via DNS-over-HTTPS:
+If `cardfight.ru` does not open for you (often it is just your DNS), use
+**`CFA-Launcher.exe`** from the player pack: put it next to `Vanguard.exe` and
+start the game with it. It installs new clients by itself, resolving the site
+via DNS-over-HTTPS. Details: [launcher/README.md](launcher/README.md).
+
+To get only the tested version, there is a script (Python 3.8+):
 ```
 python tools/get_client.py --install "C:\path\to\your\game"
 ```
